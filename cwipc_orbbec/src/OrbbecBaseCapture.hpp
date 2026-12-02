@@ -493,9 +493,7 @@ protected:
                 break;
             }
 
-            if (configuration.new_timestamps) {
-                timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-            }
+            // Note: _capture_all_cameras() has already applied configuration.new_timestamps.
             if(configuration.debug) _log_debug_thread("3. create new pointcloud");
             // Step 2 - Create pointcloud, and save rgb/depth images if wanted
             if (configuration.debug) _log_debug("creating pc with ts=" + std::to_string(timestamp));
