@@ -208,6 +208,7 @@ public:
     cwipc_pcl_pointcloud access_current_pcl_pointcloud() { return current_pcl_pointcloud; }
     /// Step 5: Save metadata from frameset into given cwipc object.
     void save_frameset_metadata(cwipc_pointcloud *pc) {
+        if (camera_stopped) return;
         auto current_frameset = current_captured_frameset;
         if (current_frameset == nullptr) {
             _log_error("save_frameset_metadata: current_frameset is NULL");

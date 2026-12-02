@@ -369,6 +369,7 @@ void RS2BaseCamera::wait_for_pointcloud_processed() {
 
 void RS2BaseCamera::save_frameset_metadata(cwipc_pointcloud *pc)
 {
+    if (camera_stopped) return;
     if (!metadata.want_depth && !metadata.want_rgb && !metadata.want_timestamps && !metadata.want_camera_specs) return;
     std::unique_lock<std::mutex> lock(processing_mutex);
 
