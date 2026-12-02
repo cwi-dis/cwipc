@@ -585,7 +585,7 @@ class cwipc_pointcloud_wrapper(cwipc_pointcloud_abstract):
         return rv
 
     def timestamp(self) -> int:
-        """Returns timestamp (microseconds) when this pointcloud was captured (relative to some unspecified origin)"""
+        """Returns timestamp (milliseconds) when this pointcloud was captured (relative to some unspecified origin)"""
         rv = cwipc_util_dll_load().cwipc_pointcloud_timestamp(self.as_cwipc_p())
         return rv
         

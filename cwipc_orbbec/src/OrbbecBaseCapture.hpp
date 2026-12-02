@@ -587,7 +587,9 @@ protected:
         if (configuration.new_timestamps) {
             timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         } else {
-            timestamp = first_timestamp;
+            // Camera timestamps are in microseconds (and compared as such above), point cloud
+            // timestamps are in milliseconds.
+            timestamp = first_timestamp / 1000;
         }
         return true;
     }
