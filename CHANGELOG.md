@@ -5,18 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [unreleased]
-
-### Added
-
-- Orbbec capturer: `timestamps` and `camera` metadata, as RealSense has (#394)
+## [8.3.1] - 2026-12-03
 
 ### Fixed
 
-- Orbbec capturer: point cloud timestamps were in microseconds instead of milliseconds (#392)
-- Kinect playback: cameras were combined one frame apart (#299)
-- Kinect playback: point cloud timestamps were in microseconds instead of milliseconds (#396)
-- Orbbec playback: end of the recording was never detected (#385)
+- Point cloud timestamps of the Orbbec capturer and of Kinect playback are in milliseconds, like the other capturers (#392, #396)
+- Kinect playback combines the images of all cameras from the same moment again, not one frame apart (#299)
+- Per-camera metadata: RealSense metadata no longer one frame off; Orbbec now has `timestamps` and `camera`, Kinect `timestamps` (#391, #394)
+- Various bugs fixed (#393, #395, #323, #385)
 
 ## [8.3.0] - 2026-11-19
 
