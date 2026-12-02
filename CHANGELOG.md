@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Orbbec capturer: point cloud timestamps were in microseconds instead of milliseconds (#392)
 - Kinect playback: cameras were combined one frame apart (#299)
 - Kinect playback: point cloud timestamps were in microseconds instead of milliseconds (#396)
+- Orbbec playback: end of the recording was never detected (#385)
 
 ## [8.3.0] - 2026-11-19
 

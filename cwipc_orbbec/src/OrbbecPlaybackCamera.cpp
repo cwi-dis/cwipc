@@ -13,6 +13,7 @@ bool OrbbecPlaybackCamera::start_camera() {
     assert(camera_processing_thread == nullptr);
     assert(camera_pipeline == nullptr);
     playback_eof = false;
+    end_of_stream_reached = false;
     if (debug) _log_debug("Starting pipeline");
     auto config = std::make_shared<ob::Config>();
     if (!_init_pipeline_for_this_camera(config)) {
@@ -45,6 +46,8 @@ void OrbbecPlaybackCamera::_post_start_this_camera() {
 void OrbbecPlaybackCamera::_stopped_callback() {
     _log_trace("end of file reached");
     playback_eof = true;
+    // This is what the capturer checks (#385).
+    end_of_stream_reached = true;
 }
 
 void OrbbecPlaybackCamera::pause() {
