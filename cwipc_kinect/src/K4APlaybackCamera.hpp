@@ -25,6 +25,8 @@ public:
         return false;
     }
 protected:
+    virtual int64_t _current_capture_number() override final { return capture_id; }
+    virtual int64_t _recording_start_offset_us() override final { return file_config.start_timestamp_offset_usec; }
     virtual bool _init_hardware_for_this_camera() override final {
         return true; // No hardware to initialize for the playback device
     }

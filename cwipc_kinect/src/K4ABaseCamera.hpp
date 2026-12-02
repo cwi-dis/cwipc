@@ -212,6 +212,9 @@ public:
             return;
         }
         // xxxjack do we need to lock current_frameset here?
+        if (metadata.want_timestamps) {
+            _save_metadata_timestamps(pc);
+        }
         if (metadata.want_rgb || metadata.want_depth) {
             k4a_image_t color_image = k4a_capture_get_color_image(current_captured_frameset);
             k4a_image_t depth_image = k4a_capture_get_depth_image(current_captured_frameset);
@@ -619,6 +622,45 @@ protected:
             ap->_add(name, "", (void*)skl, size_str, ::free);
         }
 #endif
+    }
+
+    /// Frame number of current_captured_frameset, or -1 if not known (live cameras).
+    virtual int64_t _current_capture_number() { return -1; }
+    /// Start offset of the recording file (start_timestamp_offset_usec), or -1 if not a recording.
+    virtual int64_t _recording_start_offset_us() { return -1; }
+
+    /// Save "timestamps.<serial>": same keys as the RealSense capturer (timestamps in milliseconds,
+    /// no *_clock keys), plus the device timestamps in microseconds.
+    void _save_metadata_timestamps(cwipc_pointcloud* pc) {
+        k4a_image_t color_image = k4a_capture_get_color_image(current_captured_frameset);
+        k4a_image_t depth_image = k4a_capture_get_depth_image(current_captured_frameset);
+        if (color_image == nullptr || depth_image == nullptr) {
+            _log_error("Failed to get color or depth image from capture for timestamps metadata");
+        } else {
+            uint64_t color_device_us = k4a_image_get_device_timestamp_usec(color_image);
+            uint64_t depth_device_us = k4a_image_get_device_timestamp_usec(depth_image);
+            std::string timestamp_data;
+            int64_t capture_number = _current_capture_number();
+            if (capture_number >= 0) {
+                timestamp_data += "depth_framenum=" + std::to_string(capture_number) + ",";
+            }
+            timestamp_data += "depth_timestamp=" + std::to_string(depth_device_us / 1000);
+            if (capture_number >= 0) {
+                timestamp_data += ",color_framenum=" + std::to_string(capture_number);
+            }
+            timestamp_data +=
+                ",color_timestamp=" + std::to_string(color_device_us / 1000) +
+                ",depth_device_timestamp_us=" + std::to_string(depth_device_us) +
+                ",color_device_timestamp_us=" + std::to_string(color_device_us);
+            int64_t start_offset_us = _recording_start_offset_us();
+            if (start_offset_us >= 0) {
+                timestamp_data += ",file_start_offset_us=" + std::to_string(start_offset_us);
+            }
+            cwipc_metadata* ap = pc->access_metadata();
+            ap->_add("timestamps." + serial, timestamp_data, nullptr, 0, ::free);
+        }
+        if (color_image) k4a_image_release(color_image);
+        if (depth_image) k4a_image_release(depth_image);
     }
 
     /// Kinect-specific: save camera specifics metadata.

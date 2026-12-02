@@ -70,6 +70,7 @@ struct K4ASkeletonConfig {
 struct K4ACaptureMetadataConfig {
     bool want_rgb = false;
     bool want_depth = false;
+    bool want_timestamps = false;
     bool want_skeleton = false;
     bool want_camera_specs = false;
 };
