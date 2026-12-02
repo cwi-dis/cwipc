@@ -140,29 +140,38 @@ bool K4APlaybackCapture::_create_cameras() {
 }
 
 bool K4APlaybackCapture::_capture_all_cameras(uint64_t& timestamp) {
-
     //
-    //f irst capture master frame (it is the referrence to sync).
-    // For the master we simply get the next frame available (indicated by timestamp==0)
+    // With a sync master: get the next master frame, then for every other camera the first frame
+    // later than the master's. If some camera has no frame within max_delay of the master's
+    // (its frame would be shown too early), the master frame has no partner in that recording:
+    // drop it, take the next master frame, and pair again. The other cameras keep their current
+    // frame if it still fits (see _capture_frame_no_earlier_than_timestamp()).
+    // This happens at the start of recordings where the subordinates miss the frame at the
+    // moment the master started (#299). Every camera then reads one frame per point cloud, so
+    // without this the cameras would stay one frame apart for the whole recording.
     //
-   for (auto cam : cameras) { //MASTER
+    // Without a sync master we simply sync everything to the first camera.
+    //
+    Type_our_camera* master = nullptr;
+    for (auto cam : cameras) {
         if (cam->is_sync_master()) {
-            timestamp = cam->wait_for_captured_frameset(timestamp);
-            if (timestamp == 0) {
-                // For the master camera this is end-of-file
-                // _log_warning("failed to capture frameset for master " + cam->serial);
-                return false;
-            }
+            master = cam;
             break;
         }
     }
-
-    //
-    // If we have a sync master we now know the timestamp we want from the other cameras.
-    // If we don't have a sync master we simply sync everything to the first camera.
-    //
-    for (auto cam : cameras) { //SUBORDINATE or STANDALONE
-        if (!cam->is_sync_master()) {
+    const int max_master_skips = 5;
+    for (int attempt = 0; ; attempt++) {
+        timestamp = 0;
+        if (master != nullptr) {
+            timestamp = master->wait_for_captured_frameset(0);
+            if (timestamp == 0) {
+                // For the master camera this is end-of-file
+                return false;
+            }
+        }
+        bool all_in_sync = true;
+        for (auto cam : cameras) { //SUBORDINATE or STANDALONE
+            if (cam == master) continue;
             uint64_t this_cam_timestamp = cam->wait_for_captured_frameset(timestamp);
             if (this_cam_timestamp == 0) {
                 _log_warning("failed to capture frameset for camera " + cam->serial);
@@ -170,11 +179,19 @@ bool K4APlaybackCapture::_capture_all_cameras(uint64_t& timestamp) {
             }
             if (timestamp == 0) {
                 timestamp = this_cam_timestamp;
+            } else if (master != nullptr && this_cam_timestamp > timestamp + cam->get_max_delay()) {
+                all_in_sync = false;
             }
         }
+        if (all_in_sync) return true;
+        if (attempt >= max_master_skips) {
+            _log_warning("cameras not in sync after skipping " + std::to_string(attempt) + " master frames, using them anyway");
+            return true;
+        }
+        _log_warning("master frame " + std::to_string(timestamp) + " has no matching frame in all cameras, skipping it");
     }
-    return true;
 }
+
 
 bool K4APlaybackCapture::seek(uint64_t timestamp) {
     for (auto cam : cameras) { //SUBORDINATE or STANDALONE

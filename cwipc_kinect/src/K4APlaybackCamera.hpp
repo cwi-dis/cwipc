@@ -20,6 +20,8 @@ public:
     virtual void stop_camera() override final;
     virtual uint64_t wait_for_captured_frameset(uint64_t earliest_timestamp) override final;
     bool seek(uint64_t timestamp);
+    /// Largest difference (in us) between a subordinate frame and the master frame that counts as "the same moment".
+    uint64_t get_max_delay() { return max_delay; }
     virtual bool eof() override final {
         //xxxjack to be implemented
         return false;
