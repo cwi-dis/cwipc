@@ -186,9 +186,8 @@ public:
     virtual void request_metadata(bool rgb, bool depth, bool timestamps, bool skeleton, bool camera_specs ) override final {
         metadata.want_rgb = rgb;
         metadata.want_depth = depth;
-        if (camera_specs) {
-            _log_warning("xxxjack: pbauszat hasn't implemented camera_specs yet");
-        }
+        metadata.want_timestamps = timestamps;
+        metadata.want_camera_specs = camera_specs;
     }
 
     virtual bool pointcloud_available(bool wait) override final {

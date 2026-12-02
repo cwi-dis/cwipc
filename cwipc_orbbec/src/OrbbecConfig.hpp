@@ -53,6 +53,24 @@ struct OrbbecCaptureSyncConfig {
 struct OrbbecCaptureMetadataConfig {
     bool want_rgb = false;
     bool want_depth = false;
+    bool want_timestamps = false;
+    bool want_camera_specs = false;
+};
+
+/// Layout of the "camera.<serial>" metadata. Same as RS2CameraMetadataCameraSpecs and K4ACameraMetadataCameraSpecs.
+struct OrbbecCameraMetadataCameraSpecs {
+    // Focal length in pixels
+    float focal_length_x;
+    float focal_length_y;
+    // Principal point (optical center) in pixels
+    float principal_point_x;
+    float principal_point_y;
+    // Color image size
+    unsigned int color_image_width;
+    unsigned int color_image_height;
+    // Default near and far plane
+    float near_plane;
+    float far_plane;
 };
 struct OrbbecCaptureConfig : public CwipcBaseCaptureConfig {
     OrbbecCaptureProcessingConfig processing;

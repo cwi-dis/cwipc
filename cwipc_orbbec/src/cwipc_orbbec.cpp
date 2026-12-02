@@ -43,7 +43,7 @@ public:
         this->m_grabber->request_metadata(
             cwipc_activesource::is_metadata_requested("rgb"), 
             cwipc_activesource::is_metadata_requested("depth"), 
-            false,
+            cwipc_activesource::is_metadata_requested("timestamps"),
             false,
             cwipc_activesource::is_metadata_requested("camera")
         );

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+### Added
+
+- Orbbec capturer: `timestamps` and `camera` metadata, as RealSense has (#394)
+
 ### Fixed
 
 - Orbbec capturer: point cloud timestamps were in microseconds instead of milliseconds (#392)

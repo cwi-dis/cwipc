@@ -216,6 +216,49 @@ public:
             _log_error("save_frameset_metadata: current_frameset is NULL");
             return;
         }
+        if (metadata.want_timestamps || metadata.want_camera_specs) {
+            std::shared_ptr<ob::Frame> depth_frame = current_frameset->getFrame(OB_FRAME_DEPTH);
+            std::shared_ptr<ob::Frame> color_frame = current_frameset->getFrame(OB_FRAME_COLOR);
+            if (depth_frame == nullptr || color_frame == nullptr) {
+                _log_error("save_frameset_metadata: Failed to get depth frame or color frame from capture for metadata");
+                return;
+            }
+            if (metadata.want_timestamps) {
+                // Same keys and units (milliseconds) as the RealSense capturer, without its
+                // *_clock keys (a librealsense timestamp-domain enum that has no Orbbec equivalent).
+                std::string timestamp_data =
+                    "depth_framenum=" + std::to_string(depth_frame->getIndex()) +
+                    ",depth_timestamp=" + std::to_string(depth_frame->getTimeStampUs() / 1000) +
+                    ",color_framenum=" + std::to_string(color_frame->getIndex()) +
+                    ",color_timestamp=" + std::to_string(color_frame->getTimeStampUs() / 1000);
+                cwipc_metadata* ap = pc->access_metadata();
+                ap->_add("timestamps." + serial, timestamp_data, nullptr, 0, ::free);
+            }
+            if (metadata.want_camera_specs) {
+                // Color camera intrinsics: points are mapped depth-to-color, so they are in color camera space.
+                std::shared_ptr<ob::StreamProfile> color_profile = color_frame->getStreamProfile();
+                std::shared_ptr<ob::VideoStreamProfile> color_video_profile = color_profile ? color_profile->as<ob::VideoStreamProfile>() : nullptr;
+                if (color_video_profile == nullptr) {
+                    _log_error("save_frameset_metadata: missing color stream profile for camera specs");
+                } else {
+                    OBCameraIntrinsic intrinsics = color_video_profile->getIntrinsic();
+                    OrbbecCameraMetadataCameraSpecs* specs = (OrbbecCameraMetadataCameraSpecs*)malloc(sizeof(OrbbecCameraMetadataCameraSpecs));
+                    if (specs) {
+                        specs->focal_length_x = intrinsics.fx;
+                        specs->focal_length_y = intrinsics.fy;
+                        specs->principal_point_x = intrinsics.cx;
+                        specs->principal_point_y = intrinsics.cy;
+                        specs->color_image_width = static_cast<unsigned int>(intrinsics.width);
+                        specs->color_image_height = static_cast<unsigned int>(intrinsics.height);
+                        // In meters, like the point coordinates. Same values as the RealSense capturer.
+                        specs->near_plane = 0.1f;
+                        specs->far_plane = 10.0f;
+                        cwipc_metadata* ap = pc->access_metadata();
+                        ap->_add("camera." + serial, "", (void*)specs, sizeof(OrbbecCameraMetadataCameraSpecs), ::free);
+                    }
+                }
+            }
+        }
         if (metadata.want_depth || metadata.want_rgb) {
             std::shared_ptr<ob::Frame> depth_frame = current_frameset->getFrame(OB_FRAME_DEPTH);
             std::shared_ptr<ob::Frame> color_frame = current_frameset->getFrame(OB_FRAME_COLOR);
