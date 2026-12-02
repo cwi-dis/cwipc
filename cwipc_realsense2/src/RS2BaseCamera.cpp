@@ -318,9 +318,10 @@ uint64_t RS2BaseCamera::wait_for_captured_frameset(uint64_t minimum_timestamp) {
             return resultant_timestamp;
         }
         rs2::depth_frame depth_frame = current_captured_frameset.get_depth_frame();
-        if (depth_frame.get() == nullptr) {
-            _log_warning("wait_for_captured_frameset: no depth frame in frameset");
-            return resultant_timestamp;
+        if (depth_frame.get() == nullptr || !current_captured_frameset.get_color_frame()) {
+            // Incomplete frameset: return 0 so the capturer drops this moment for all cameras.
+            _log_warning("wait_for_captured_frameset: no depth or color frame in frameset");
+            return 0;
         }
         // We now have both a previous and a current captured frameset.
         if(prefer_color_timing) {
@@ -332,9 +333,9 @@ uint64_t RS2BaseCamera::wait_for_captured_frameset(uint64_t minimum_timestamp) {
                     return resultant_timestamp;
                 }
                 depth_frame = current_captured_frameset.get_depth_frame();
-                if (depth_frame.get() == nullptr) {
-                    _log_warning("wait_for_captured_frameset: no depth frame in frameset");
-                    return resultant_timestamp;
+                if (depth_frame.get() == nullptr || !current_captured_frameset.get_color_frame()) {
+                    _log_warning("wait_for_captured_frameset: no depth or color frame in frameset");
+                    return 0;
                 }
             }
         }

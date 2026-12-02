@@ -173,9 +173,11 @@ public:
             current_captured_frameset = camera_pipeline->waitForFrameset();
             if (current_captured_frameset == nullptr) return 0;
             std::shared_ptr<ob::Frame> depth_frame = current_captured_frameset->getFrame(OB_FRAME_DEPTH);
-            if (depth_frame == nullptr) {
-            _log_warning("frameset without depth frame: " + std::to_string(current_captured_frameset->getIndex()));
-            return 1; // xxxjack is this a good idea?
+            std::shared_ptr<ob::Frame> color_frame = current_captured_frameset->getFrame(OB_FRAME_COLOR);
+            if (depth_frame == nullptr || color_frame == nullptr) {
+                // Incomplete frameset: return 0 so the capturer drops this moment for all cameras.
+                _log_warning("frameset without depth or color frame: " + std::to_string(current_captured_frameset->getIndex()));
+                return 0;
             }
             resultant_timestamp = depth_frame->getTimeStampUs();
             if (resultant_timestamp < minimum_timestamp) {
