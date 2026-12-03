@@ -585,7 +585,10 @@ class cwipc_pointcloud_wrapper(cwipc_pointcloud_abstract):
         return rv
 
     def timestamp(self) -> int:
-        """Returns timestamp (milliseconds) when this pointcloud was captured (relative to some unspecified origin)"""
+        """Returns timestamp (milliseconds) when this pointcloud was captured (relative to some unspecified origin).
+
+        Exception: Kinect playback gives device time in microseconds (cwi-dis/cwipc#397).
+        """
         rv = cwipc_util_dll_load().cwipc_pointcloud_timestamp(self.as_cwipc_p())
         return rv
         
@@ -799,7 +802,12 @@ class cwipc_activesource_wrapper(cwipc_source_wrapper, cwipc_activesource_abstra
         cwipc_util_dll_load().cwipc_activesource_stop(self.as_cwipc_source_p())
 
     def seek(self, timestamp : int) -> bool:
-        """Return true if seek was successfull"""
+        """Seek to timestamp. Return true if seek was successfull.
+
+        The unit is that of this source's point cloud timestamps: milliseconds for most sources,
+        device time in microseconds for Kinect playback (cwi-dis/cwipc#397). Orbbec playback and
+        live cameras do not support seeking.
+        """
         return cwipc_util_dll_load().cwipc_activesource_seek(self.as_cwipc_source_p(),timestamp)
     
     def maxtile(self) -> int:

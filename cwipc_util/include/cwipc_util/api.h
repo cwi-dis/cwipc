@@ -209,6 +209,7 @@ public:
     virtual cwipc_pointcloud *_shallowcopy() = 0;
 
     /** \brief Time this pointcloud was captured.
+     * Exception: Kinect playback gives device time in microseconds (cwi-dis/cwipc#397).
      * \return Time in milliseconds, since some unspecified origin.
      */
     virtual uint64_t timestamp() = 0;
@@ -308,6 +309,10 @@ public:
 
     /** \brief Position the source to a specific timestamp.
      * 
+     * The unit of timestamp is that of the point cloud timestamps of this source:
+     * milliseconds for most sources, but device time in microseconds for Kinect playback
+     * (to be unified in a next major release, cwi-dis/cwipc#397). Orbbec playback and live
+     * cameras do not support seeking.
      * \param timestamp The timestamp to seek to.
      * \return True if the seek was successful.
      */
@@ -387,6 +392,10 @@ public:
     virtual void stop() = 0;
 
     /** \brief Performs a seek on the playback.
+     * The unit of timestamp is that of the point cloud timestamps of this source:
+     * milliseconds for most sources, but device time in microseconds for Kinect playback
+     * (to be unified in a next major release, cwi-dis/cwipc#397). Orbbec playback and live
+     * cameras do not support seeking.
      * \param timestamp The timestamp wanted
      * \return A boolean that is true if the seek was successful.
      *
@@ -750,6 +759,7 @@ extern "C" {
     _CWIPC_UTIL_EXPORT cwipc_pointcloud *cwipc_pointcloud__shallowcopy(cwipc_pointcloud* pc);
     
     /** \brief Time this pointcloud was captured (C interface).
+     * Exception: Kinect playback gives device time in microseconds (cwi-dis/cwipc#397).
      * \param pc The cwipc_pointcloud object.
      * \return Time in milliseconds, since some unspecified origin.
      */
@@ -909,6 +919,10 @@ extern "C" {
     _CWIPC_UTIL_EXPORT size_t cwipc_activesource_get_config(cwipc_activesource* src, char* buffer, size_t size);
 
     /** \brief Attempt to seek a a specific timestamp in a point cloud stream (C interface).
+     * The unit of timestamp is that of the point cloud timestamps of this source:
+     * milliseconds for most sources, but device time in microseconds for Kinect playback
+     * (to be unified in a next major release, cwi-dis/cwipc#397). Orbbec playback and live
+     * cameras do not support seeking.
      * \param src The cwipc_activesource object.
      * \param timestamp The timestamp wanted.
      * \return True if successful.

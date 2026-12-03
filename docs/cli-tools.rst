@@ -140,6 +140,11 @@ These arguments control how the input source behaves:
 * ``--inpoint N`` – start at frame with timestamp ``> N``.
 * ``--outpoint N`` – stop at frame with timestamp ``>= N``.
 
+  The unit of ``N`` is that of the source's timestamps: milliseconds for most sources,
+  device time in microseconds for Kinect recordings (to be unified, cwi-dis/cwipc#397).
+  With camera recordings ``--inpoint`` seeks, which Orbbec recordings do not support yet.
+  With ``--playback`` of files they compare against the number in the file names.
+
 Environment variables
 ^^^^^^^^^^^^^^^^^^^^^
 

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Point cloud timestamps of the Orbbec capturer and of Kinect playback are in milliseconds, like the other capturers (#392, #396)
+- Point cloud timestamps of the Orbbec capturer are in milliseconds, like the other capturers (#392); Kinect playback stays in microseconds for now, documented (#396, #397)
 - Kinect playback combines the images of all cameras from the same moment again, not one frame apart (#299)
 - Per-camera metadata: RealSense metadata no longer one frame off; Orbbec now has `timestamps` and `camera`, Kinect `timestamps` (#391, #394)
 - Various bugs fixed (#393, #395, #323, #385)

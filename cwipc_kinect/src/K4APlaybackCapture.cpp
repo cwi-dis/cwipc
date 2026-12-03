@@ -187,9 +187,9 @@ bool K4APlaybackCapture::_capture_all_cameras(uint64_t& timestamp) {
             if (!all_in_sync) {
                 _log_warning("cameras not in sync after skipping " + std::to_string(attempt) + " master frames, using them anyway");
             }
-            // Camera timestamps are in microseconds (and compared as such above), point cloud
-            // timestamps are in milliseconds (#396).
-            timestamp = timestamp / 1000;
+            // Note: for Kinect playback, point cloud timestamps (and seek() positions) are device
+            // timestamps in microseconds, unlike the other capturers (milliseconds). The published
+            // cwipc-sxr dataset depends on this. See #396 and #397.
             return true;
         }
         _log_warning("master frame " + std::to_string(timestamp) + " has no matching frame in all cameras, skipping it");
@@ -199,8 +199,8 @@ bool K4APlaybackCapture::_capture_all_cameras(uint64_t& timestamp) {
 
 bool K4APlaybackCapture::seek(uint64_t timestamp) {
     for (auto cam : cameras) { //SUBORDINATE or STANDALONE
-        // Point cloud timestamps are in milliseconds, camera (device) timestamps in microseconds (#396).
-        if (cam->seek(timestamp * 1000) != true) {
+        // Device time in microseconds, the same unit as the point cloud timestamps of Kinect playback (#396).
+        if (cam->seek(timestamp) != true) {
             _log_error("Camera " + cam->serial + " failed to seek to timestamp " + std::to_string(timestamp));
             return false;
         }
