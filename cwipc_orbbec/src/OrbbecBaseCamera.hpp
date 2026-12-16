@@ -123,10 +123,31 @@ public:
             _log_error("map2d3d: depth profile wrong type");
             return false;
         }
+        // Look up the depth ourselves: d_2d is ignored (#406). The depth image is aligned to the color
+        // image (ALIGN_D2C_HW_MODE), so x_2d, y_2d are coordinates in the depth image too.
+        // Note this is the depth image of the most recently processed frameset, which may be newer than
+        // the frame the caller found x_2d, y_2d in (#265).
+        (void)d_2d;
+        std::shared_ptr<ob::DepthFrame> depth_image = depth_frame->as<ob::DepthFrame>();
+        if (depth_image == nullptr || depth_image->getFormat() != OB_FORMAT_Y16) {
+            _log_error("map2d3d: depth frame is not OB_FORMAT_Y16");
+            return false;
+        }
+        int depth_width = depth_image->getWidth();
+        int depth_height = depth_image->getHeight();
+        if (x_2d < 0 || x_2d >= depth_width || y_2d < 0 || y_2d >= depth_height) {
+            _log_error("map2d3d: pixel x=" + std::to_string(x_2d) + ",y=" + std::to_string(y_2d) + " outside depth image");
+            return false;
+        }
+        const uint16_t *depth_data = (const uint16_t *)depth_image->getData();
+        float depth = depth_data[y_2d * depth_width + x_2d] * depth_image->getValueScale(); // in millimeters
+        if (depth <= 0) {
+            _log_warning("map2d3d: no depth at x=" + std::to_string(x_2d) + ",y=" + std::to_string(y_2d));
+            return false;
+        }
         OBCameraIntrinsic depth_intrinsic = depth_video_profile->getIntrinsic();
         OBExtrinsic depth_extrinsic = depth_video_profile->getExtrinsicTo(depth_video_profile);
         OBPoint2f point {(float)x_2d, (float)y_2d};
-        float depth = d_2d;
         OBPoint3f result;
         ob_error *error = nullptr;
         bool ok = ob_transformation_2d_to_3d(point, depth, depth_intrinsic, depth_extrinsic, &result, &error);
@@ -138,7 +159,7 @@ public:
             return false;
         }
         if (!ok) {
-            _log_error("map2d3d: transformation failed without error for x=" + std::to_string(x_2d) + ",y=" + std::to_string(y_2d) + ",d=" + std::to_string(d_2d));
+            _log_error("map2d3d: transformation failed without error for x=" + std::to_string(x_2d) + ",y=" + std::to_string(y_2d) + ",d=" + std::to_string(depth));
             return false;
         }
         cwipc_pcl_point pt = {
