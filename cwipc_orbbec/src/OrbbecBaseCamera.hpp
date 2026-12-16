@@ -128,10 +128,17 @@ public:
         OBPoint2f point {(float)x_2d, (float)y_2d};
         float depth = d_2d;
         OBPoint3f result;
-        ob_error *error;
+        ob_error *error = nullptr;
         bool ok = ob_transformation_2d_to_3d(point, depth, depth_intrinsic, depth_extrinsic, &result, &error);
+        if (error != nullptr) {
+            // The SDK may return false without an error object, and the message may be NULL (#404).
+            const char *message = ob_error_get_message(error);
+            _log_error(std::string("map2d3d: ob_error: ") + (message ? message : "(no message)"));
+            ob_delete_error(error);
+            return false;
+        }
         if (!ok) {
-            _log_error(std::string("map2d3d: ob_error: ")+ob_error_get_message(error));
+            _log_error("map2d3d: transformation failed without error for x=" + std::to_string(x_2d) + ",y=" + std::to_string(y_2d) + ",d=" + std::to_string(d_2d));
             return false;
         }
         cwipc_pcl_point pt = {
