@@ -452,7 +452,15 @@ public:
      * \returns success indicator.
      * 
      * Operations could be things like mapping 2D coordinates to 3D coordinates, or
-     * getting camera metadata.
+     * getting camera metadata. The camera capturers implement:
+     * - "map2d3d": inbuf is 4 floats (tile, x, y, d), outbuf is 3 floats (x, y, z in world coordinates).
+     *   x and y are coordinates in the tile's RGB image as delivered in the point cloud's auxiliary data.
+     *   The capturer looks the depth up itself: d is ignored (cwi-dis/cwipc#406).
+     * - "mapcolordepth": inbuf is 3 ints (tile, x, y), outbuf is 2 ints: the coordinates in the tile's
+     *   depth image corresponding to RGB image coordinates x, y.
+     *
+     * Both use the capturer's most recently processed frame, which may be newer than the frame
+     * the coordinates were found in (cwi-dis/cwipc#265).
      */
     virtual bool auxiliary_operation(const std::string op, const void* inbuf, size_t insize, void* outbuf, size_t outsize) {
         return false;
@@ -961,7 +969,15 @@ extern "C" {
      * \returns success indicator.
      * 
      * Operations could be things like mapping 2D coordinates to 3D coordinates, or
-     * getting camera metadata.
+     * getting camera metadata. The camera capturers implement:
+     * - "map2d3d": inbuf is 4 floats (tile, x, y, d), outbuf is 3 floats (x, y, z in world coordinates).
+     *   x and y are coordinates in the tile's RGB image as delivered in the point cloud's auxiliary data.
+     *   The capturer looks the depth up itself: d is ignored (cwi-dis/cwipc#406).
+     * - "mapcolordepth": inbuf is 3 ints (tile, x, y), outbuf is 2 ints: the coordinates in the tile's
+     *   depth image corresponding to RGB image coordinates x, y.
+     *
+     * Both use the capturer's most recently processed frame, which may be newer than the frame
+     * the coordinates were found in (cwi-dis/cwipc#265).
      */
     _CWIPC_UTIL_EXPORT bool cwipc_activesource_auxiliary_operation(cwipc_activesource *src, const char* op, const void* inbuf, size_t insize, void* outbuf, size_t outsize);
 

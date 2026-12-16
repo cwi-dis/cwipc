@@ -184,6 +184,7 @@ bool RS2BaseCamera::mapcolordepth(int x_c, int y_c, int *out2d)
 bool RS2BaseCamera::map2d3d(int x_2d, int y_2d, int d_2d, float *out3d)
 {
     float tmp3d[3] = {0, 0, 0};
+    (void)d_2d; // Ignored: we look up the depth value ourselves, like all capturers (#406).
 
     // We look up the depth value.
     // First we need to get the four matrices.

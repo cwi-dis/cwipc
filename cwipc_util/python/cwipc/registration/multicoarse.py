@@ -590,6 +590,9 @@ class MultiCameraCoarseArucoRgb(MultiCameraCoarseAruco):
         return rv
     
     def _map_2d_to_3d(self, tilenum : int, u : int, v : int, d : int) -> Tuple[float, float, float]:
+        """Map RGB image coordinates u, v of tile tilenum to 3D world coordinates.
+        The capturer looks up the depth itself: d is passed but ignored (cwi-dis/cwipc#406).
+        The capturer uses its most recently processed frame (cwi-dis/cwipc#265)."""
         assert self.grabber
         inargs = struct.pack("ffff", float(tilenum), float(u), float(v), float(d))
         outargs = bytearray(12)

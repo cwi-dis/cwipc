@@ -190,7 +190,7 @@ public:
 
     /// Map 2D color image coordinates to 2D depth image coordinates.
     virtual bool mapcolordepth(int x_c, int y_c, int *out2d) = 0;
-    /// Map 2D color image coordinates to 3D coordinates.
+    /// Map 2D color image coordinates to 3D coordinates. The camera looks up the depth itself: d_2d is ignored (#406).
     virtual bool map2d3d(int x_2d, int y_2d, int d_2d, float* out3d) = 0;
 protected:
     // internal API that is "shared" with other implementations (realsense, kinect)
@@ -324,7 +324,7 @@ public:
     virtual cwipc_pointcloud* get_pointcloud() = 0;
     /// Returns a reasonable point size for the current capturer.
     virtual float get_pointSize() = 0;
-    /// Return 3D point for a given camera, given RGB image 2D coordinates.
+    /// Return 3D point for a given camera, given RGB image 2D coordinates. The depth is looked up by the camera: d_2d is ignored (#406).
     virtual bool map2d3d(int tile, int x_2d, int y_2d, int d_2d, float* out3d) = 0;
     /// Return 2D point in depth image coordinates given 2D point in color image coordinates.
     virtual bool mapcolordepth(int tile, int u, int v, int* out2d) = 0;
