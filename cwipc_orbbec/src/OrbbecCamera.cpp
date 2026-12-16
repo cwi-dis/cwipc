@@ -37,46 +37,76 @@ void OrbbecCamera::_post_start_this_camera() {
 
 
 bool OrbbecCamera::_init_hardware_for_this_camera() {
+    // Every property call can throw ob::Error: for example, a camera that was only just powered on
+    // rejected OB_PROP_COLOR_AUTO_EXPOSURE_BOOL with "device response with error, errorCode: 3".
+    // Switching to automatic mode is best effort (it is normally the default), so a failure is a warning.
+    // A value that is explicitly set in the configuration but can't be applied is an error: the capturer
+    // doesn't start.
+    bool ok = true;
+    auto set_int = [&](OBPropertyID property, int value, const char* name) {
+        try {
+            camera_device->setIntProperty(property, value);
+        } catch (ob::Error& e) {
+            _log_error(std::string("Cannot set ") + name + "=" + std::to_string(value) + ": " + e.what());
+            ok = false;
+        }
+    };
+    auto set_auto = [&](OBPropertyID property, const char* name) {
+        try {
+            camera_device->setBoolProperty(property, true);
+        } catch (ob::Error& e) {
+            _log_warning(std::string("Cannot enable ") + name + ": " + e.what());
+        }
+    };
+
     if (hardware.color_exposure_time >= 0) {
-        camera_device->setIntProperty(OB_PROP_COLOR_EXPOSURE_INT, hardware.color_exposure_time);
+        set_int(OB_PROP_COLOR_EXPOSURE_INT, hardware.color_exposure_time, "color_exposure_time");
     } else {
-        camera_device->setBoolProperty(OB_PROP_COLOR_AUTO_EXPOSURE_BOOL, true);
+        set_auto(OB_PROP_COLOR_AUTO_EXPOSURE_BOOL, "color auto exposure");
     }
 
     if (hardware.color_whitebalance >= 0) {
-        camera_device->setIntProperty(OB_PROP_COLOR_WHITE_BALANCE_INT, hardware.color_whitebalance);
+        set_int(OB_PROP_COLOR_WHITE_BALANCE_INT, hardware.color_whitebalance, "color_whitebalance");
     } else {
-        camera_device->setBoolProperty(OB_PROP_COLOR_AUTO_WHITE_BALANCE_BOOL, true);
+        set_auto(OB_PROP_COLOR_AUTO_WHITE_BALANCE_BOOL, "color auto white balance");
     }
 
-    if (hardware.color_backlight_compensation >= 0 && camera_device->isPropertySupported(OB_PROP_COLOR_BACKLIGHT_COMPENSATION_INT, OB_PERMISSION_WRITE)) {
-        camera_device->setIntProperty(OB_PROP_COLOR_BACKLIGHT_COMPENSATION_INT, hardware.color_backlight_compensation);
+    if (hardware.color_backlight_compensation >= 0) {
+        bool supported = false;
+        try {
+            supported = camera_device->isPropertySupported(OB_PROP_COLOR_BACKLIGHT_COMPENSATION_INT, OB_PERMISSION_WRITE);
+        } catch (ob::Error& e) {
+            _log_warning(std::string("Cannot query color_backlight_compensation support: ") + e.what());
+        }
+        if (supported) {
+            set_int(OB_PROP_COLOR_BACKLIGHT_COMPENSATION_INT, hardware.color_backlight_compensation, "color_backlight_compensation");
+        }
     }
 
     if (hardware.color_brightness >= 0) {
-        camera_device->setIntProperty(OB_PROP_COLOR_BRIGHTNESS_INT, hardware.color_brightness);
+        set_int(OB_PROP_COLOR_BRIGHTNESS_INT, hardware.color_brightness, "color_brightness");
     }
 
     if (hardware.color_contrast >= 0) {
-        camera_device->setIntProperty(OB_PROP_COLOR_CONTRAST_INT, hardware.color_contrast);
+        set_int(OB_PROP_COLOR_CONTRAST_INT, hardware.color_contrast, "color_contrast");
     }
 
     if (hardware.color_saturation >= 0) {
-        camera_device->setIntProperty(OB_PROP_COLOR_SATURATION_INT, hardware.color_saturation);
+        set_int(OB_PROP_COLOR_SATURATION_INT, hardware.color_saturation, "color_saturation");
     }
 
     if (hardware.color_sharpness >= 0) {
-        camera_device->setIntProperty(OB_PROP_COLOR_SHARPNESS_INT, hardware.color_sharpness);
+        set_int(OB_PROP_COLOR_SHARPNESS_INT, hardware.color_sharpness, "color_sharpness");
     }
 
     if (hardware.color_gain >= 0) {
-        camera_device->setIntProperty(OB_PROP_COLOR_GAIN_INT, hardware.color_gain);
+        set_int(OB_PROP_COLOR_GAIN_INT, hardware.color_gain, "color_gain");
     }
 
     if (hardware.color_powerline_frequency >= 0) {
-        camera_device->setIntProperty(OB_PROP_COLOR_POWER_LINE_FREQUENCY_INT, hardware.color_powerline_frequency);
+        set_int(OB_PROP_COLOR_POWER_LINE_FREQUENCY_INT, hardware.color_powerline_frequency, "color_powerline_frequency");
     }
-    return true;
+    return ok;
 }
 
 bool OrbbecCamera::_init_pipeline_for_this_camera(std::shared_ptr<ob::Config> config) {
