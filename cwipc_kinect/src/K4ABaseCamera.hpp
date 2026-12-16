@@ -74,6 +74,7 @@ public:
     virtual ~K4ABaseCamera() {
         if (debug) _log_debug("Destroying camera");
         assert(camera_stopped);
+        _set_current_processed_depth_image(NULL);
 #ifdef CWIPC_WITH_KINECT_SKELETONS
         if (tracker_handle) {
             k4abt_tracker_shutdown(tracker_handle);
@@ -128,8 +129,12 @@ public:
 
     virtual bool map2d3d(int x_2d, int y_2d, int d_2d, float* out3d) override final
     {
-        float depth = d_2d; // 1000.0; // Note: this comes out of the Depth image, so it is in millimeters
-
+        // We look up the depth ourselves: d_2d is ignored (#406).
+        (void)d_2d;
+        if (depth_uv_mapping == NULL) {
+            _log_error("map2d3d: no depth_uv_mapping");
+            return false;
+        }
         k4a_float2_t* uv_factors_for_depth_table = (k4a_float2_t*)(void*)k4a_image_get_buffer(depth_uv_mapping);
         int width = k4a_image_get_width_pixels(depth_uv_mapping);
         int height = k4a_image_get_height_pixels(depth_uv_mapping);
@@ -138,6 +143,30 @@ public:
             return false;
         }
         int idx = y_2d * width + x_2d;
+        // The depth image of the most recently processed frameset, in the same geometry as depth_uv_mapping.
+        // Note this may be newer than the frame the caller found x_2d, y_2d in (#265).
+        float depth = 0;
+        {
+            std::lock_guard<std::mutex> lock(current_processed_depth_image_mutex);
+            if (current_processed_depth_image == NULL) {
+                _log_error("map2d3d: no processed depth image yet");
+                return false;
+            }
+            if (k4a_image_get_width_pixels(current_processed_depth_image) != width || k4a_image_get_height_pixels(current_processed_depth_image) != height) {
+                _log_error("map2d3d: depth image size differs from depth_uv_mapping");
+                return false;
+            }
+            uint16_t* depth_data = (uint16_t*)(void*)k4a_image_get_buffer(current_processed_depth_image);
+            depth = depth_data[idx]; // in millimeters
+        }
+        if (depth <= 0) {
+            _log_warning("map2d3d: no depth at x=" + std::to_string(x_2d) + ",y=" + std::to_string(y_2d));
+            return false;
+        }
+        if (isnan(uv_factors_for_depth_table[idx].xy.x) || isnan(uv_factors_for_depth_table[idx].xy.y)) {
+            _log_warning("map2d3d: no valid mapping at x=" + std::to_string(x_2d) + ",y=" + std::to_string(y_2d));
+            return false;
+        }
         cwipc_pcl_point point;
         point.x = uv_factors_for_depth_table[idx].xy.x * depth;
         point.y = uv_factors_for_depth_table[idx].xy.y * depth;
@@ -730,6 +759,9 @@ protected:
         rv = _generate_point_cloud_common(depth_image, transformed_color_image);
 
         k4a_image_release(transformed_color_image);
+        // Keep the depth image (already in depth_uv_mapping geometry) for map2d3d.
+        k4a_image_reference(depth_image);
+        _set_current_processed_depth_image(depth_image);
 
         return rv;
     }
@@ -764,9 +796,20 @@ protected:
 
         rv = _generate_point_cloud_common(transformed_depth_image, color_image);
 
-        k4a_image_release(transformed_depth_image);
+        // Keep the transformed depth image (in depth_uv_mapping geometry) for map2d3d, in stead of releasing it.
+        _set_current_processed_depth_image(transformed_depth_image);
 
         return rv;
+    }
+
+    /// Keep depth_image (in the geometry of depth_uv_mapping) for map2d3d, releasing the previous one.
+    /// Takes over the caller's reference to depth_image (which may be NULL).
+    void _set_current_processed_depth_image(k4a_image_t depth_image) {
+        std::lock_guard<std::mutex> lock(current_processed_depth_image_mutex);
+        if (current_processed_depth_image != NULL) {
+            k4a_image_release(current_processed_depth_image);
+        }
+        current_processed_depth_image = depth_image;
     }
 
     /// Create a cwipc_pcl_pointcloud from depth and color frame, common code.
@@ -1017,5 +1060,7 @@ protected:
     k4a_calibration_t sensor_calibration; //<! k4a calibration data read from hardware camera or recording
     k4a_calibration_extrinsics_t depth_to_color_extrinsics; //<! k4a calibration data read from hardware camera or recording
     k4a_image_t depth_uv_mapping = NULL;
+    k4a_image_t current_processed_depth_image = NULL; //<! Depth image of the most recently processed frameset, in the geometry of depth_uv_mapping (for map2d3d, #406)
+    std::mutex current_processed_depth_image_mutex; //<! Protects current_processed_depth_image
     std::string record_to_file; //<! If non-empty: file to record the captured streams to.
 };
