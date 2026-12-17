@@ -173,14 +173,30 @@ Macs, where it stops at 3.12.
 - To bind it to another cwipc (a newer installation, or a build of your own), run
   ``cwipc pipinstall`` of that cwipc.
 - ``cwipc pipinstall --uninstall`` removes the cwipc modules and the binding again.
-- In a source tree, ``cwipc pipinstall --editable`` installs the modules editable, so
-  changes to the Python sources take effect without reinstalling.
-- Setting ``CWIPC_LIBRARY_DIR`` yourself overrides the binding.
 
 If the Python modules and the native libraries they load come from different cwipc
 installations or builds, importing cwipc warns about it, naming both versions and the
 library it loaded. In a source tree that also happens after a CMake configure without a
 build.
+
+Ultimate
+--------
+
+You can also do the previous scenario with a locally built `cwipc` for developing on both
+cwipc and your app at the same time. On Mac or Linux::
+
+    source myproject/venv/bin/activate
+    cwipcsourcedir/build/libexec/cwipc/venv/bin/cwipc pipinstall --editable
+
+And on Windows::
+
+    & myproject\venv\Scripts\Activate.ps1
+    & cwipcsourcedir\build\libexec\cwipc\venv\Scripts\cwipc pipinstall --editable
+
+- In a source tree, ``cwipc pipinstall --editable`` installs the modules editable, so
+  changes to the Python sources take effect without reinstalling.
+- Setting ``CWIPC_LIBRARY_DIR`` yourself overrides the binding.
+- Setting ``_CWIPC_DEBUG_DLL_SEARCH_PATH=1`` will print how the Python modules found the native libraries.
 
 Scripted installs and CI
 ------------------------
