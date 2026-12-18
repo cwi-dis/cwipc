@@ -1,7 +1,7 @@
 """
 Detector for the GrayCounter LED strip in RGB images.
 
-The GrayCounter (https://github.com/cwi-dis/cwipc_test/tree/master/Arduino/GrayCounter) is a strip of
+The GrayCounter (https://github.com/cwi-dis/cwipc_hardware/tree/main/Arduino/GrayCounter) is a strip of
 18 LEDs. LED 0 is always red, LED 17 always blue. LEDs 1..16 show bits 0..15 of a Gray-coded counter
 (green is 1, off is 0), least significant bit next to the red LED. The counter steps at twice the
 configured frame rate, so cameras that capture in sync see values at most one step apart. Every few

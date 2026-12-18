@@ -2,7 +2,7 @@
 
 Scripts used while developing the GrayCounter detector (`cwipc.sync.graycounter`, cwi-dis/cwipc#411).
 The GrayCounter is an LED strip that shows a Gray-coded counter and, every few seconds, a "clapboard"
-(all LEDs magenta): see `cwi-dis/cwipc_test`, `Arduino/GrayCounter`.
+(all LEDs magenta): see `cwi-dis/cwipc_hardware`, `Arduino/GrayCounter`.
 
 The goal: per camera, check that the GrayCounter value seen in the RGB images matches the camera's own
 `color_timestamp`. If it does, the timestamps can be trusted, and inter-camera synchronisation can be
