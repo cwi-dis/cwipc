@@ -14,8 +14,11 @@ Terms used here:
   whether it is a clapboard frame (a Reading).
 - locate(): find the strip in an image (stateless, the expensive part).
 - read(): read the value at a known strip location (stateless, cheap).
-- tracker: a GrayCounterTracker, one per camera, that keeps the strip location between images and
-  locates the strip again when reading fails.
+- tracker: a GrayCounterTracker, one per camera, with two phases:
+- learning phase: the tracker looks at a series of images and decides on a strip location. It returns
+  no values yet.
+- measuring phase: the tracker reads values at that location, and doesn't change it any more.
+- verdict: the outcome of the learning phase: can this camera's strip be read, and if not, why not.
 
 Images are numpy arrays of height*width*3 uint8 in B, G, R order: what cv2.imread() and
 cwipc_metadata.get_all_images() return.
@@ -30,7 +33,7 @@ import scipy.spatial
 
 __all__ = [
     "GRAYCOUNTER_LED_COUNT", "GRAYCOUNTER_BIT_COUNT",
-    "StripLocation", "Reading", "GrayCounterTracker",
+    "StripLocation", "Reading", "Verdict", "GrayCounterTracker",
     "locate", "read", "gray_to_binary",
 ]
 
@@ -75,6 +78,9 @@ class Reading:
     """True if the strip showed the clapboard pattern. The values are meaningless then."""
     confidence : float
     """0..1. Low means the location is probably wrong (the strip moved, or was never there)."""
+    contrast : float = 0.0
+    """Brightness of the end LEDs (always lit) minus that of the strip between the LEDs, in grey levels.
+    Much lower than usual means the strip is off, covered, or not there."""
     bits : List[Optional[bool]] = field(default_factory=list)
     """Per data LED (bit 0 first): True on, False off, None uncertain."""
     levels : npt.NDArray[np.float64] = field(default_factory=lambda: np.zeros(0))
@@ -413,18 +419,30 @@ def read(
         *, 
         uncertain_band : float = 0.2, 
         min_separation : float = 0.3, 
-        max_uncertain : int = 4
+        max_uncertain : int = 4,
+        min_contrast : float = 10,
+        color_margin : float = 8,
+        clapboard_level : float = 0.7
     ) -> Reading:
     """Read the GrayCounter value at a known strip location.
 
     The peak brightness of the 16 data LEDs is split into an off and an on group (an off LED is still
     brighter than the strip around it, and an overexposed LED that was lit for only part of the exposure
     looks lit). Peaks closer to the threshold than uncertain_band times the distance between the group
-    means are uncertain. If the groups are less than min_separation times the contrast of the end LEDs
-    apart, all data LEDs are taken to be the same: all off, or (rarely) all on.
+    means are uncertain.
+
+    If the groups are less than min_separation times the contrast of the end LEDs apart, all data LEDs
+    look alike. That is only a real reading if they are all lit in colour: magenta (the clapboard) or
+    green (Gray value 0xffff, rare). Otherwise the strip is off or covered (its LED windows still look
+    like a row of equal spots), and confidence is 0. Colours count when the median data LED is more than
+    color_margin magenta or green.
+
+    A clapboard is recognised when at least 12 of the 16 data LEDs have a level (see Reading.levels) of
+    at least clapboard_level, and those are magenta.
 
     With more than max_uncertain uncertain bits no value range is computed (it would be too wide to be
-    useful) and confidence is 0.
+    useful) and confidence is 0. Confidence is also 0 if the contrast of the end LEDs is below
+    min_contrast: when the strip is off, its LED windows still look like a row of equal spots.
 
     Reading.levels are the peaks scaled so the strip between the LEDs is 0 and the mean of the end LEDs 1.
     """
@@ -436,10 +454,15 @@ def read(
     data = peaks[1:-1]
     threshold, low_mean, high_mean = _otsu_split(data)
     separation = high_mean - low_mean
+    data_colors = colors[1:-1]
+    magenta = float(np.median((data_colors[:, 0] + data_colors[:, 2]) / 2 - data_colors[:, 1]))
+    green = float(np.median(data_colors[:, 1] - np.maximum(data_colors[:, 0], data_colors[:, 2])))
     bits : List[Optional[bool]] = []
+    nothing_to_read = False
     if contrast < 1 or separation < min_separation * contrast:
-        all_on = contrast >= 1 and (np.median(data) - gap) > 0.6 * contrast
-        bits = [bool(all_on)] * GRAYCOUNTER_BIT_COUNT
+        all_lit = magenta > color_margin or green > color_margin
+        nothing_to_read = not all_lit
+        bits = [True if all_lit else None] * GRAYCOUNTER_BIT_COUNT
     else:
         for value in data:
             if value > threshold + uncertain_band * separation:
@@ -448,25 +471,28 @@ def read(
                 bits.append(False)
             else:
                 bits.append(None)
-    # Clapboard: most data LEDs lit, and lit ones more magenta than green
-    lit = [i for i, b in enumerate(bits) if b]
+    # Clapboard: (nearly) all data LEDs about as bright as the end LEDs, and magenta rather than green.
+    # Judged on the levels, not on the on/off split: the clapboard LEDs aren't all equally bright, so
+    # the split may still find two groups.
+    bright = [i for i in range(GRAYCOUNTER_BIT_COUNT) if levels[i + 1] >= clapboard_level]
     is_clapboard = False
-    if len(lit) >= GRAYCOUNTER_BIT_COUNT * 3 // 4:
-        lit_colors = colors[1:-1][lit]
-        magenta = (lit_colors[:, 0] + lit_colors[:, 2]) / 2 - lit_colors[:, 1]
-        is_clapboard = bool(np.median(magenta) > 10)
+    if len(bright) >= GRAYCOUNTER_BIT_COUNT * 3 // 4 and contrast >= min_contrast:
+        bright_colors = data_colors[bright]
+        is_clapboard = bool(np.median((bright_colors[:, 0] + bright_colors[:, 2]) / 2 - bright_colors[:, 1]) > color_margin)
+    if is_clapboard:
+        bits = [True] * GRAYCOUNTER_BIT_COUNT
     # Confidence: are the ends the right colours, and how many bits are decided
     red_ok = colors[0][2] > colors[0][0]
     blue_ok = colors[-1][0] > colors[-1][2]
     uncertain = [i for i, b in enumerate(bits) if b is None]
     confidence = (1 - len(uncertain) / GRAYCOUNTER_BIT_COUNT) * (0.5 + 0.25 * red_ok + 0.25 * blue_ok)
-    if contrast < 10:
+    if contrast < min_contrast or nothing_to_read:
         confidence = 0.0
     if is_clapboard or len(uncertain) > max_uncertain:
         if len(uncertain) > max_uncertain:
             confidence = 0.0
         return Reading(value_min=0, value_max=0, candidates=[], uncertain_bits=len(uncertain), 
-                       is_clapboard=is_clapboard, confidence=confidence, bits=bits, levels=levels)
+                       is_clapboard=is_clapboard, confidence=confidence, contrast=contrast, bits=bits, levels=levels)
     base = 0
     for i, b in enumerate(bits):
         if b:
@@ -480,51 +506,165 @@ def read(
         values.add(gray_to_binary(gray_code))
     candidates = sorted(values)
     return Reading(value_min=candidates[0], value_max=candidates[-1], candidates=candidates, uncertain_bits=len(uncertain),
-                   is_clapboard=False, confidence=confidence, bits=bits, levels=levels)
+                   is_clapboard=False, confidence=confidence, contrast=contrast, bits=bits, levels=levels)
 
 #
 # Following the strip over time
 #
 
-class GrayCounterTracker:
-    """Follows the GrayCounter strip in the images of one camera.
+@dataclass
+class Verdict:
+    """The outcome of a tracker's learning phase."""
+    ok : bool
+    """True if the strip can be read in this camera's images."""
+    reason : str
+    """Why not (or a summary if it can)."""
+    location : Optional[StripLocation]
+    """The strip location the measuring phase will use (None if no consistent location was found)."""
+    frames : int
+    """Number of images seen in the learning phase."""
+    located : int
+    """Number of those in which locate() found the strip."""
+    agreeing : int
+    """Number of those locations that agree with the chosen one."""
+    readable : int
+    """Number of images (after the location was known) with a confident reading."""
+    plausible_steps : int
+    """Number of consecutive confident readings where the value went up by a plausible amount."""
+    steps : int
+    """Number of consecutive confident readings."""
 
-    The strip is located once (with locate()) and the location is reused for the next images, which is
-    much faster and works on images where locate() alone would fail. When reading at the location fails
-    for max_failures images in a row (the strip or the camera moved, or the location was wrong), the
-    strip is located again in the next image.
+class GrayCounterTracker:
+    """Reads the GrayCounter in the images of one camera, in two phases.
+
+    - learning phase: learn() is called for a series of images. The strip is located in each image,
+      and the locations are combined into one: the largest group of locations that agree, averaged, with
+      the orientation decided by majority. Then the images are read at that location, to check that
+      the values go up steadily. finish_learning() ends the phase and returns a Verdict.
+    - measuring phase: measure() reads each image at the learned location. The location doesn't
+      change any more: if confidence drops (the strip or the camera moved), that shows in the
+      readings, and the caller can start a new learning phase with reset().
+
+    For a recording: pass 1 calls learn() for (part of) the images, pass 2 calls measure(). Live: call
+    learn() until the verdict is good (a few seconds: include a clapboard), then measure().
+
+    A location agrees with another if every LED is less than agree_fraction of the LED spacing away.
+    The verdict is ok if at least min_agreeing locations agree, at least min_readable_fraction of the
+    images can be read and at least min_plausible_fraction of the steps between consecutive readings go
+    up by 0 to max_step (a clapboard pauses the counter, so 0 is plausible).
 
     locate_args and read_args are passed on to locate() and read().
     """
-    location : Optional[StripLocation]
-    failures : int
+    verdict : Optional[Verdict]
 
-    def __init__(self, *, min_confidence : float = 0.5, max_failures : int = 3, locate_args : Optional[Dict] = None, read_args : Optional[Dict] = None):
-        self.min_confidence = min_confidence
-        self.max_failures = max_failures
+    def __init__(
+            self, 
+            *, 
+            agree_fraction : float = 0.5,
+            min_agreeing : int = 3,
+            min_readable_fraction : float = 0.8,
+            min_plausible_fraction : float = 0.9,
+            max_step : int = 16,
+            locate_args : Optional[Dict] = None, 
+            read_args : Optional[Dict] = None
+        ):
+        self.agree_fraction = agree_fraction
+        self.min_agreeing = min_agreeing
+        self.min_readable_fraction = min_readable_fraction
+        self.min_plausible_fraction = min_plausible_fraction
+        self.max_step = max_step
         self.locate_args = locate_args or {}
         self.read_args = read_args or {}
-        self.location = None
-        self.failures = 0
+        self.reset()
 
     def reset(self) -> None:
-        """Forget the strip location: the next image locates the strip again."""
-        self.location = None
-        self.failures = 0
+        """Forget everything and start a new learning phase."""
+        self._images : List[BGRImage] = []
+        self._locations : List[StripLocation] = []
+        self.verdict = None
 
-    def process(self, image : BGRImage) -> Optional[Reading]:
-        """Read the GrayCounter in the next image of this camera. Returns None if the strip location isn't
-        known (and couldn't be found in this image). Otherwise returns the reading, also when its
-        confidence is low: check Reading.confidence."""
-        if self.location is None:
-            self.location = locate(image, **self.locate_args)
-            if self.location is None:
-                return None
-        reading = read(image, self.location, **self.read_args)
-        if reading.confidence < self.min_confidence:
-            self.failures += 1
-            if self.failures >= self.max_failures:
-                self.reset()
+    @property
+    def learning(self) -> bool:
+        return self.verdict is None
+
+    def learn(self, image : BGRImage) -> None:
+        """Use one image for the learning phase. The image is kept until finish_learning()."""
+        assert self.learning, "learn() called after finish_learning(): call reset() first"
+        self._images.append(image)
+        location = locate(image, **self.locate_args)
+        if location is not None:
+            self._locations.append(location)
+
+    def finish_learning(self) -> Verdict:
+        """End the learning phase: combine the locations, check the readings, and return the verdict."""
+        assert self.learning, "finish_learning() called twice: call reset() first"
+        frames, located = len(self._images), len(self._locations)
+        location, agreeing = self._consensus()
+        readable = plausible = steps = 0
+        if location is not None:
+            previous : Optional[Reading] = None
+            for image in self._images:
+                reading = read(image, location, **self.read_args)
+                if reading.confidence < 0.5 or reading.is_clapboard or not reading.candidates:
+                    previous = None
+                    continue
+                readable += 1
+                if previous is not None:
+                    steps += 1
+                    if _plausible_step(previous, reading, self.max_step):
+                        plausible += 1
+                previous = reading
+        if location is None:
+            ok, reason = False, f"strip not found consistently: located in {located} of {frames} images, at most {agreeing} agree"
+        elif agreeing < self.min_agreeing:
+            ok, reason = False, f"strip located in {located} of {frames} images, but only {agreeing} agree"
+        elif readable < self.min_readable_fraction * frames:
+            ok, reason = False, f"only {readable} of {frames} images could be read"
+        elif steps == 0 or plausible < self.min_plausible_fraction * steps:
+            ok, reason = False, f"values don't go up steadily: {plausible} of {steps} steps plausible"
         else:
-            self.failures = 0
-        return reading
+            ok, reason = True, f"{agreeing} of {located} locations agree, {readable} of {frames} images readable, {plausible} of {steps} steps plausible"
+        self.verdict = Verdict(ok=ok, reason=reason, location=location, frames=frames, located=located, 
+                               agreeing=agreeing, readable=readable, plausible_steps=plausible, steps=steps)
+        self._images = []
+        self._locations = []
+        return self.verdict
+
+    def measure(self, image : BGRImage) -> Optional[Reading]:
+        """Read one image at the learned location. None if the verdict of the learning phase wasn't ok."""
+        assert self.verdict is not None, "measure() called before finish_learning()"
+        if not self.verdict.ok or self.verdict.location is None:
+            return None
+        return read(image, self.verdict.location, **self.read_args)
+
+    def _consensus(self) -> Tuple[Optional[StripLocation], int]:
+        """The largest group of agreeing locations, averaged, and its size. Locations are compared in both
+        orientations; the orientation of the result is that of the majority of the group."""
+        best_group : List[Tuple[npt.NDArray[np.float64], bool]] = []
+        for candidate in self._locations:
+            tolerance = self.agree_fraction * candidate.spacing
+            group = []
+            for other in self._locations:
+                forward = np.linalg.norm(other.positions - candidate.positions, axis=1).max()
+                backward = np.linalg.norm(other.positions[::-1] - candidate.positions, axis=1).max()
+                if forward < tolerance:
+                    group.append((other.positions, False))
+                elif backward < tolerance:
+                    group.append((other.positions[::-1], True))
+            if len(group) > len(best_group):
+                best_group = group
+        if not best_group:
+            return None, 0
+        positions = np.mean([p for p, _ in best_group], axis=0)
+        reversed_votes = sum(1 for _, r in best_group if r)
+        if reversed_votes > len(best_group) / 2:
+            positions = positions[::-1].copy()
+        return StripLocation(positions=positions), len(best_group)
+
+def _plausible_step(previous : Reading, current : Reading, max_step : int) -> bool:
+    """Is there a pair of candidates where the value went up by 0..max_step (modulo the 16-bit wrap)?"""
+    for a in previous.candidates:
+        for b in current.candidates:
+            if 0 <= (b - a) % (1 << GRAYCOUNTER_BIT_COUNT) <= max_step:
+                return True
+    return False
