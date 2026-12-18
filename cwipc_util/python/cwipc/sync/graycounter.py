@@ -550,8 +550,9 @@ class GrayCounterTracker:
 
     A location agrees with another if every LED is less than agree_fraction of the LED spacing away.
     The verdict is ok if at least min_agreeing locations agree, at least min_readable_fraction of the
-    images can be read and at least min_plausible_fraction of the steps between consecutive readings go
-    up by 0 to max_step (a clapboard pauses the counter, so 0 is plausible).
+    images can be read (a clapboard counts as read: it confirms the location) and at least
+    min_plausible_fraction of the steps between consecutive readings go up by 0 to max_step. Steps
+    across a clapboard aren't checked: the clapboard breaks the chain.
 
     locate_args and read_args are passed on to locate() and read().
     """
@@ -605,7 +606,13 @@ class GrayCounterTracker:
             previous : Optional[Reading] = None
             for image in self._images:
                 reading = read(image, location, **self.read_args)
-                if reading.confidence < 0.5 or reading.is_clapboard or not reading.candidates:
+                if reading.is_clapboard and reading.confidence >= 0.5:
+                    # A clapboard is read fine (it confirms the location) but has no value: it
+                    # counts as readable, and breaks the chain of steps.
+                    readable += 1
+                    previous = None
+                    continue
+                if reading.confidence < 0.5 or not reading.candidates:
                     previous = None
                     continue
                 readable += 1
