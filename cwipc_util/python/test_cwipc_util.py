@@ -903,5 +903,86 @@ class TestPly(unittest.TestCase):
         points = [struct.unpack("<fffBBBB", data[i:i+16]) for i in range(0, len(data), 16)]
         self.assertEqual(points, PLY_VARIANT_POINTS)
 
+# GrayCounter detector (#411). The images in tests/fixtures/input/graycounter/ are crops around the
+# LED strip from a real recording, expected.json there says what each one should give; see the
+# README.md there.
+GRAYCOUNTER_DIRNAME=os.path.join(TEST_FIXTURES_DIR, "input", "graycounter")
+
+class TestGrayCounter(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        """Per camera: the frames with their expected values, the clapboard frame, the strip-off frame (or None)"""
+        import json
+        with open(os.path.join(GRAYCOUNTER_DIRNAME, "expected.json")) as f:
+            expected = json.load(f)
+        cls.cameras = {
+            serial : ({int(frame) : value for frame, value in camera["values"].items()}, camera["clapboard"], camera["strip_off"])
+            for serial, camera in expected.items()
+        }
+
+    def _image(self, serial, frame):
+        import cv2
+        filename = os.path.join(GRAYCOUNTER_DIRNAME, f"{serial}-{frame:04d}.png")
+        image = cv2.imread(filename)
+        self.assertIsNotNone(image, f"cannot read {filename}")
+        return image
+
+    def _learned_tracker(self, serial):
+        """A tracker that has learned from the normal frames and the clapboard of one camera"""
+        import cwipc.sync
+        values, clapboard, _ = self.cameras[serial]
+        tracker = cwipc.sync.GrayCounterTracker()
+        for frame in list(values) + [clapboard]:
+            tracker.learn(self._image(serial, frame))
+        verdict = tracker.finish_learning()
+        self.assertTrue(verdict.ok, f"{serial}: {verdict.reason}")
+        return tracker
+
+    def test_gray_to_binary(self):
+        """gray_to_binary() inverts the firmware's step ^ (step >> 1)"""
+        import cwipc.sync
+        for step in list(range(0, 1 << 16, 97)) + [(1 << 16) - 1]:
+            self.assertEqual(cwipc.sync.gray_to_binary(step ^ (step >> 1)), step)
+
+    def test_locate_and_read(self):
+        """locate() and read() on single images, without a tracker"""
+        import cwipc.sync
+        for serial, (values, _, _) in self.cameras.items():
+            for frame, value in values.items():
+                image = self._image(serial, frame)
+                location = cwipc.sync.locate(image)
+                self.assertIsNotNone(location, f"{serial}-{frame}: strip not located")
+                self.assertEqual(len(location.positions), cwipc.sync.GRAYCOUNTER_LED_COUNT)
+                reading = cwipc.sync.read(image, location)
+                self.assertFalse(reading.is_clapboard, f"{serial}-{frame}")
+                self.assertGreaterEqual(reading.confidence, 0.9, f"{serial}-{frame}")
+                self.assertEqual((reading.value_min, reading.value_max), (value, value), f"{serial}-{frame}")
+
+    def test_tracker(self):
+        """The tracker learns the location, then reads the normal frames, the clapboard and the strip off"""
+        for serial, (values, clapboard, strip_off) in self.cameras.items():
+            tracker = self._learned_tracker(serial)
+            for frame, value in values.items():
+                reading = tracker.measure(self._image(serial, frame))
+                self.assertGreaterEqual(reading.confidence, 0.9, f"{serial}-{frame}")
+                self.assertEqual(reading.candidates, [value], f"{serial}-{frame}")
+            reading = tracker.measure(self._image(serial, clapboard))
+            self.assertTrue(reading.is_clapboard, f"{serial}-{clapboard}")
+            if strip_off is not None:
+                reading = tracker.measure(self._image(serial, strip_off))
+                self.assertEqual(reading.confidence, 0, f"{serial}-{strip_off}")
+
+    def test_tracker_without_strip(self):
+        """Images without a strip give a verdict that isn't ok, and measure() returns None"""
+        import numpy as np
+        import cwipc.sync
+        tracker = cwipc.sync.GrayCounterTracker()
+        for _ in range(5):
+            tracker.learn(np.zeros((120, 160, 3), dtype=np.uint8))
+        verdict = tracker.finish_learning()
+        self.assertFalse(verdict.ok)
+        self.assertIsNone(tracker.measure(np.zeros((120, 160, 3), dtype=np.uint8)))
+
 if __name__ == '__main__':
     unittest.main()
