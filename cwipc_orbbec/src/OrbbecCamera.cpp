@@ -58,15 +58,27 @@ bool OrbbecCamera::_init_hardware_for_this_camera() {
             _log_warning(std::string("Cannot enable ") + name + ": " + e.what());
         }
     };
+    // A manual value is ignored while the camera is in the corresponding auto mode, so switch that
+    // off first. Failing to do so is an error: the manual value would silently not be used.
+    auto set_manual = [&](OBPropertyID auto_property, const char* auto_name, OBPropertyID property, int value, const char* name) {
+        try {
+            camera_device->setBoolProperty(auto_property, false);
+        } catch (ob::Error& e) {
+            _log_error(std::string("Cannot disable ") + auto_name + " for " + name + "=" + std::to_string(value) + ": " + e.what());
+            ok = false;
+            return;
+        }
+        set_int(property, value, name);
+    };
 
     if (hardware.color_exposure_time >= 0) {
-        set_int(OB_PROP_COLOR_EXPOSURE_INT, hardware.color_exposure_time, "color_exposure_time");
+        set_manual(OB_PROP_COLOR_AUTO_EXPOSURE_BOOL, "color auto exposure", OB_PROP_COLOR_EXPOSURE_INT, hardware.color_exposure_time, "color_exposure_time");
     } else {
         set_auto(OB_PROP_COLOR_AUTO_EXPOSURE_BOOL, "color auto exposure");
     }
 
     if (hardware.color_whitebalance >= 0) {
-        set_int(OB_PROP_COLOR_WHITE_BALANCE_INT, hardware.color_whitebalance, "color_whitebalance");
+        set_manual(OB_PROP_COLOR_AUTO_WHITE_BALANCE_BOOL, "color auto white balance", OB_PROP_COLOR_WHITE_BALANCE_INT, hardware.color_whitebalance, "color_whitebalance");
     } else {
         set_auto(OB_PROP_COLOR_AUTO_WHITE_BALANCE_BOOL, "color auto white balance");
     }
