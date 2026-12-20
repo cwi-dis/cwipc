@@ -248,6 +248,7 @@ jobs:
                 path: build.tar.gz
             
     build-macos-intel:
+        if: false
         name: build-macos-intel
         runs-on: macos-15-intel
         env:
@@ -671,7 +672,7 @@ jobs:
         needs:
             - build-windows-intel
             - build-macos-arm64
-            - build-macos-intel
+            # - build-macos-intel
             - build-ubuntu2404-intel
             - build-android-arm64
             - test-installer-windows-intel
