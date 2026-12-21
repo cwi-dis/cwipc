@@ -12,6 +12,38 @@
 
 #include "cwipc_util/internal/capturers.hpp"
 #include "OrbbecConfig.hpp"
+
+// Define CWIPC_DEBUG_TIMING to log, per camera, where the time goes between capture and the
+// end of point cloud processing: one line for each of the first 5 frames, and a summary
+// (average, min, max) when the processing thread exits. Steps:
+//   arrive:  depth frame device timestamp -> host receive time (SDK system timestamp)
+//   sdk:     host receive time -> waitForFrameset() returns
+//   handoff: -> start of processing in the processing thread
+//   filter:  PointCloudFilter::process()
+//   loop:    our own loop over the points (transform, filters)
+//   total:   depth frame device timestamp -> end of processing
+// Introduced for #405 and #427 (which has measurements for the Femto Mega).
+#undef CWIPC_DEBUG_TIMING
+
+#ifdef CWIPC_DEBUG_TIMING
+#include <chrono>
+#include <cfloat>
+static inline uint64_t _timing_now_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+struct _timing_stat {
+    double sum = 0, min = DBL_MAX, max = -DBL_MAX;
+    int count = 0;
+    void add(double v) { sum += v; count++; if (v < min) min = v; if (v > max) max = v; }
+    std::string str(const std::string& name) const {
+        if (count == 0) return name + ": count=0";
+        char buf[200];
+        snprintf(buf, sizeof buf, "%s: count=%d, average=%.1f, min=%.1f, max=%.1f ms", name.c_str(), count, sum / count, min, max);
+        return buf;
+    }
+};
+#endif // CWIPC_DEBUG_TIMING
+
 template<typename Type_api_camera> 
 class OrbbecBaseCamera : public CwipcBaseCamera {
 
@@ -208,6 +240,11 @@ public:
                 return 0;
             }
             resultant_timestamp = depth_frame->getTimeStampUs();
+#ifdef CWIPC_DEBUG_TIMING
+            timing_dev_ts_us = resultant_timestamp;
+            timing_sys_ts_us = depth_frame->getSystemTimeStampUs();
+            timing_got_us = _timing_now_us();
+#endif
             if (resultant_timestamp < minimum_timestamp) {
             _log_trace("drop frame with dts=" + std::to_string(resultant_timestamp));
             }
@@ -462,7 +499,31 @@ protected:
             //
             if (debug) _log_debug_thread("13. _generate_pointcloud()");
             cwipc_pcl_pointcloud new_pointcloud = nullptr;
+#ifdef CWIPC_DEBUG_TIMING
+            uint64_t timing_proc_start_us = _timing_now_us();
+#endif
             new_pointcloud = _generate_point_cloud(processing_frameset);
+#ifdef CWIPC_DEBUG_TIMING
+            {
+                uint64_t done_us = _timing_now_us();
+                double arrive = ((double)timing_sys_ts_us - (double)timing_dev_ts_us) / 1000.0;
+                double sdk = ((double)timing_got_us - (double)timing_sys_ts_us) / 1000.0;
+                double handoff = ((double)timing_proc_start_us - (double)timing_got_us) / 1000.0;
+                double total = ((double)done_us - (double)timing_dev_ts_us) / 1000.0;
+                timing_stat_arrive.add(arrive);
+                timing_stat_sdk.add(sdk);
+                timing_stat_handoff.add(handoff);
+                timing_stat_filter.add(timing_filter_ms);
+                timing_stat_loop.add(timing_loop_ms);
+                timing_stat_total.add(total);
+                if (timing_stat_total.count <= 5) {
+                    char buf[300];
+                    snprintf(buf, sizeof buf, "timing frame %d: arrive=%.1f sdk=%.1f handoff=%.1f filter=%.1f loop=%.1f total=%.1f ms",
+                        timing_stat_total.count, arrive, sdk, handoff, timing_filter_ms, timing_loop_ms, total);
+                    _log_warning(buf);
+                }
+            }
+#endif
 
             if (new_pointcloud != nullptr) {
                 current_pcl_pointcloud = new_pointcloud;
@@ -490,6 +551,15 @@ protected:
             camera_pipeline = nullptr;
             camera_started = false;
         }
+#ifdef CWIPC_DEBUG_TIMING
+        _log_warning("timing, from depth device timestamp to host (arrive), host to waitForFrameset (sdk), to processing thread (handoff), PointCloudFilter::process (filter), our loop (loop), device timestamp to end of processing (total):");
+        _log_warning(timing_stat_arrive.str("timing arrive"));
+        _log_warning(timing_stat_sdk.str("timing sdk"));
+        _log_warning(timing_stat_handoff.str("timing handoff"));
+        _log_warning(timing_stat_filter.str("timing filter"));
+        _log_warning(timing_stat_loop.str("timing loop"));
+        _log_warning(timing_stat_total.str("timing total"));
+#endif
         if (debug)_log_debug_thread("processing thread exiting");
     }
 
@@ -499,7 +569,14 @@ protected:
             _log_error("_generate_point_cloud: no PointCloudFilter");
             return pcl_pointcloud;
         }
+#ifdef CWIPC_DEBUG_TIMING
+        uint64_t timing_t0 = _timing_now_us();
+#endif
         std::shared_ptr<ob::Frame> pointcloud_frame = pointcloud_filter->process(frameset);
+#ifdef CWIPC_DEBUG_TIMING
+        uint64_t timing_t1 = _timing_now_us();
+        timing_filter_ms = (timing_t1 - timing_t0) / 1000.0;
+#endif
         std::shared_ptr<ob::PointsFrame> points_frame = pointcloud_frame->as<ob::PointsFrame>();
         auto format = points_frame->getFormat();
         if (format != OB_FORMAT_RGB_POINT) {
@@ -537,6 +614,9 @@ protected:
             }
             pcl_pointcloud->push_back(pt);
         }
+#ifdef CWIPC_DEBUG_TIMING
+        timing_loop_ms = (_timing_now_us() - timing_t1) / 1000.0;
+#endif
         return pcl_pointcloud;
     }
 
@@ -585,5 +665,11 @@ protected:
     bool debug = false;
     std::string record_to_file;
     bool uses_recorder = false;
+#ifdef CWIPC_DEBUG_TIMING
+    // Capture and processing threads run in lock-step for one camera, so no locking needed.
+    uint64_t timing_dev_ts_us = 0, timing_sys_ts_us = 0, timing_got_us = 0;
+    double timing_filter_ms = 0, timing_loop_ms = 0;
+    _timing_stat timing_stat_arrive, timing_stat_sdk, timing_stat_handoff, timing_stat_filter, timing_stat_loop, timing_stat_total;
+#endif
 
 };
