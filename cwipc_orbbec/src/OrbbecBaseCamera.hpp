@@ -361,7 +361,17 @@ protected:
     virtual bool _init_hardware_for_this_camera() override = 0;
     /// Initialize any filters that will be applied to all RGB/D images.
     virtual bool _init_filters() override final {
-        // Orbbec API does not provide any filtering that needs to be initialized.
+        // One PointCloudFilter per camera, kept for the whole run: it keeps its own
+        // depth-to-xyz lookup table (with lens distortion), which is built on the first
+        // process() call. A new filter per frame rebuilt that table for every frame (#405).
+        try {
+            pointcloud_filter = std::make_shared<ob::PointCloudFilter>();
+            pointcloud_filter->setCreatePointFormat(OB_FORMAT_RGB_POINT);
+        } catch(ob::Error& e) {
+            _log_error(std::string("Cannot create PointCloudFilter: ") + e.what());
+            pointcloud_filter = nullptr;
+            return false;
+        }
         return true;
     }
     /// Apply filter to a frameset.
@@ -485,8 +495,10 @@ protected:
 
     cwipc_pcl_pointcloud _generate_point_cloud(std::shared_ptr<ob::FrameSet> frameset) {
         cwipc_pcl_pointcloud pcl_pointcloud = new_cwipc_pcl_pointcloud();
-        auto pointcloud_filter = std::make_shared<ob::PointCloudFilter>();
-        pointcloud_filter->setCreatePointFormat(OB_FORMAT_RGB_POINT);
+        if (pointcloud_filter == nullptr) {
+            _log_error("_generate_point_cloud: no PointCloudFilter");
+            return pcl_pointcloud;
+        }
         std::shared_ptr<ob::Frame> pointcloud_frame = pointcloud_filter->process(frameset);
         std::shared_ptr<ob::PointsFrame> points_frame = pointcloud_frame->as<ob::PointsFrame>();
         auto format = points_frame->getFormat();
@@ -553,6 +565,7 @@ protected:
     
     Type_api_camera camera_device = nullptr;
     std::shared_ptr<ob::Pipeline> camera_pipeline = nullptr;
+    std::shared_ptr<ob::PointCloudFilter> pointcloud_filter = nullptr; //<! Created in _init_filters(), used for every frame (#405)
     bool camera_started = false;
     bool camera_stopped = true;
     std::thread *camera_capturer_thread;
