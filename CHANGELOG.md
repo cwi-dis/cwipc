@@ -8,9 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [unreleased]
 
 - MacOS-Intel excluded from github actions (#418)
-- Various Orbbec fixes (#406, #407, #410, #417)
-- GrayCounter strip tracked live in `cwipc timing` and `cwipc view`, with per-camera timestamp offset from the GrayCounter device (#419, #413)
+- Various Orbbec fixes (#404, #406, #407, #410, #417)
+- GrayCounter detector (`cwipc.sync`), tracked live in `cwipc timing` and `cwipc view`, with per-camera timestamp offset from the GrayCounter device (#411, #419, #413)
 - `capture_latency` statistic no longer includes time spent waiting for the viewer (#425)
+- Documentation on using a source-built cwipc in another application
 
 ## [8.3.1] - 2026-12-03
 
