@@ -912,13 +912,23 @@ class TestGrayCounter(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        """Per camera: the frames with their expected values, the clapboard frame, the strip-off frame (or None)"""
+        """cameras: per camera that locate() can find, the frames with their expected values, the clapboard
+        frame, the strip-off frame (or None). positioned: per camera that locate() can't find yet, the
+        expected values, all clapboard frames, the partial clapboard frames and the known LED positions."""
         import json
+        import numpy as np
         with open(os.path.join(GRAYCOUNTER_DIRNAME, "expected.json")) as f:
             expected = json.load(f)
         cls.cameras = {
             serial : ({int(frame) : value for frame, value in camera["values"].items()}, camera["clapboard"], camera["strip_off"])
-            for serial, camera in expected.items()
+            for serial, camera in expected.items() if "positions" not in camera
+        }
+        cls.positioned = {
+            name : ({int(frame) : value for frame, value in camera["values"].items()}, 
+                    [camera["clapboard"]] + camera.get("more_clapboards", []), 
+                    camera.get("partial_clapboards", []),
+                    np.array(camera["positions"], dtype=np.float64))
+            for name, camera in expected.items() if "positions" in camera
         }
 
     def _image(self, serial, frame):
@@ -928,16 +938,16 @@ class TestGrayCounter(unittest.TestCase):
         self.assertIsNotNone(image, f"cannot read {filename}")
         return image
 
-    def _learned_tracker(self, serial):
-        """A tracker that has learned from the normal frames and the clapboard of one camera"""
-        import cwipc.sync
-        values, clapboard, _ = self.cameras[serial]
-        tracker = cwipc.sync.GrayCounterTracker()
-        for frame in list(values) + [clapboard]:
-            tracker.learn(self._image(serial, frame))
-        verdict = tracker.finish_learning()
-        self.assertTrue(verdict.ok, f"{serial}: {verdict.reason}")
-        return tracker
+    def _update(self, tracker, image, label, state, confidence, evidence, candidates=None, searched=False):
+        """Feed one image to a tracker and check the result"""
+        result = tracker.update(image)
+        self.assertEqual(result.state, state, label)
+        self.assertAlmostEqual(result.location_confidence, confidence, places=4, msg=label)
+        self.assertEqual(result.evidence, evidence, label)
+        self.assertEqual(result.searched, searched, label)
+        if candidates is not None:
+            self.assertEqual(result.reading.candidates, candidates, label)
+        return result
 
     def test_gray_to_binary(self):
         """gray_to_binary() inverts the firmware's step ^ (step >> 1)"""
@@ -960,29 +970,242 @@ class TestGrayCounter(unittest.TestCase):
                 self.assertEqual((reading.value_min, reading.value_max), (value, value), f"{serial}-{frame}")
 
     def test_tracker(self):
-        """The tracker learns the location, then reads the normal frames, the clapboard and the strip off"""
-        for serial, (values, clapboard, strip_off) in self.cameras.items():
-            tracker = self._learned_tracker(serial)
-            for frame, value in values.items():
-                reading = tracker.measure(self._image(serial, frame))
-                self.assertGreaterEqual(reading.confidence, 0.9, f"{serial}-{frame}")
-                self.assertEqual(reading.candidates, [value], f"{serial}-{frame}")
-            reading = tracker.measure(self._image(serial, clapboard))
-            self.assertTrue(reading.is_clapboard, f"{serial}-{clapboard}")
-            if strip_off is not None:
-                reading = tracker.measure(self._image(serial, strip_off))
-                self.assertEqual(reading.confidence, 0, f"{serial}-{strip_off}")
-
-    def test_tracker_without_strip(self):
-        """Images without a strip give a verdict that isn't ok, and measure() returns None"""
+        """The tracker finds the strip, confirms it over plausible steps, reads the clapboard and the strip
+        off, and when the strip moves, loses it and finds it nearby with the same orientation"""
         import numpy as np
         import cwipc.sync
-        tracker = cwipc.sync.GrayCounterTracker()
-        for _ in range(5):
-            tracker.learn(np.zeros((120, 160, 3), dtype=np.uint8))
-        verdict = tracker.finish_learning()
-        self.assertFalse(verdict.ok)
-        self.assertIsNone(tracker.measure(np.zeros((120, 160, 3), dtype=np.uint8)))
+        S, E = cwipc.sync.TrackerState, cwipc.sync.Evidence
+        for serial, (values, clapboard, strip_off) in self.cameras.items():
+            with cwipc.sync.GrayCounterTracker(background_search=False) as tracker:
+                frames = list(values)
+                # Located in the first frame; confirmed after four plausible steps (Tampere camera
+                # 142422250195 has only three, and the clapboard confirms it)
+                levels = [0.5550, 0.5995, 0.6396, 0.6756, 0.7080, 0.7372]
+                for i, frame in enumerate(frames):
+                    state = S.FOUND if levels[i] >= 0.7 else S.CHECKING
+                    evidence = E.WEAK_FOR if i == 0 else E.STRONG_FOR
+                    self._update(tracker, self._image(serial, frame), f"{serial}-{frame}", state, levels[i], evidence, [values[frame]], searched=(i == 0))
+                confidence = levels[len(frames)]
+                result = self._update(tracker, self._image(serial, clapboard), f"{serial}-{clapboard}", S.FOUND, confidence, E.STRONG_FOR)
+                self.assertTrue(result.reading.is_clapboard, f"{serial}-{clapboard}")
+                if strip_off is not None:
+                    # No evidence: the location confidence stays
+                    result = self._update(tracker, self._image(serial, strip_off), f"{serial}-{strip_off}", S.FOUND, confidence, E.NONE)
+                    self.assertEqual(result.reading.problem, cwipc.sync.ReadingProblem.STRIP_OFF, f"{serial}-{strip_off}")
+                # The strip moves 30 px: lost, then found by a nearby search, in the same orientation
+                last = frames[-1]
+                moved = np.roll(self._image(serial, last), 30, axis=1)
+                # 141322251299 reads a value at the old location, but the lit LEDs aren't at peaks there;
+                # 142422250195 sees no strip there at all, so it is lost sooner
+                against = {"141322251299": (E.WEAK_AGAINST, [0.6498, 0.5798, 0.5239, 0.4791, 0.4433, 0.4146]),
+                           "142422250195": (E.STRONG_AGAINST, [0.5664, 0.4531])}[serial]
+                for confidence in against[1]:
+                    self._update(tracker, moved, f"{serial}-{last} moved", S.FOUND, confidence, against[0])
+                result = tracker.update(moved)
+                self.assertTrue(result.searched, f"{serial}-{last} moved")
+                self.assertEqual(result.state, S.CHECKING, f"{serial}-{last} moved")
+                self.assertEqual(result.reading.candidates, [values[last]], f"{serial}-{last} moved")
+                self.assertLess(np.abs(result.location.positions[0] - (np.array(self._first_location(serial, frames[0])[0]) + [30, 0])).max(), 1.0)
+                # The same image again: plausible steps of 0, confirmed after four
+                for i in range(3):
+                    self._update(tracker, moved, f"{serial}-{last} moved", S.CHECKING, [0.5995, 0.6396, 0.6756][i], E.STRONG_FOR, [values[last]])
+                self._update(tracker, moved, f"{serial}-{last} moved", S.FOUND, 0.7080, E.STRONG_FOR, [values[last]])
+
+    def _first_location(self, serial, frame):
+        """The LED positions where a new tracker locates the strip in this frame"""
+        import cwipc.sync
+        with cwipc.sync.GrayCounterTracker(background_search=False) as tracker:
+            return tracker.update(self._image(serial, frame)).location.positions
+
+    def test_tracker_clapboard_only(self):
+        """On a camera that doesn't show unlit LEDs (Orbbec, #419) the tracker finds the strip in a
+        clapboard frame"""
+        import numpy as np
+        import cwipc.sync
+        S, E = cwipc.sync.TrackerState, cwipc.sync.Evidence
+        for name, (values, clapboards, _, positions) in self.positioned.items():
+            spacing = cwipc.sync.StripLocation(positions=positions).spacing
+            with cwipc.sync.GrayCounterTracker(background_search=False) as tracker:
+                result = self._update(tracker, self._image(name, clapboards[0]), f"{name}-{clapboards[0]}", S.CHECKING, 0.5950, E.STRONG_FOR, searched=True)
+                self.assertTrue(result.reading.is_clapboard)
+                found = result.location.positions
+                if np.abs(found[::-1] - positions).max() < np.abs(found - positions).max():
+                    found = found[::-1]
+                self.assertLess(np.abs(found - positions).max(), 0.5 * spacing, f"{name}-{clapboards[0]}")
+                # The value frames aren't consecutive: no step to compare with, then an implausible one
+                frames = list(values)
+                self._update(tracker, self._image(name, frames[0]), f"{name}-{frames[0]}", S.CHECKING, 0.5955, E.WEAK_FOR)
+                self._update(tracker, self._image(name, frames[1]), f"{name}-{frames[1]}", S.CHECKING, 0.5364, E.WEAK_AGAINST)
+
+    def test_tracker_background(self):
+        """With background_search the tracker doesn't wait for the search, and uses its result later"""
+        import time
+        import cwipc.sync
+        serial, (values, _, _) = next(iter(self.cameras.items()))
+        frame = list(values)[0]
+        image = self._image(serial, frame)
+        with cwipc.sync.GrayCounterTracker() as tracker:
+            result = tracker.update(image)
+            self.assertEqual(result.state, cwipc.sync.TrackerState.SEARCHING)
+            self.assertIsNone(result.reading)
+            deadline = time.time() + 30
+            while not result.searched:
+                self.assertLess(time.time(), deadline, "background search didn't finish")
+                time.sleep(0.05)
+                result = tracker.update(image)
+            self.assertEqual(result.state, cwipc.sync.TrackerState.CHECKING)
+            self.assertEqual(result.reading.candidates, [values[frame]])
+
+    def test_read_at_known_location(self):
+        """read() at known positions, for images in which locate() can't find the strip yet (Orbbec, #419):
+        values, clapboards whose LEDs are saturated, and partial clapboards (no value)"""
+        import cwipc.sync
+        for name, (values, clapboards, partial_clapboards, positions) in self.positioned.items():
+            location = cwipc.sync.StripLocation(positions=positions)
+            for frame, value in values.items():
+                reading = cwipc.sync.read(self._image(name, frame), location)
+                self.assertFalse(reading.is_clapboard, f"{name}-{frame}")
+                self.assertGreaterEqual(reading.confidence, 0.9, f"{name}-{frame}")
+                self.assertEqual(reading.candidates, [value], f"{name}-{frame}")
+                self.assertIsNone(reading.problem, f"{name}-{frame}")
+            for frame in clapboards:
+                reading = cwipc.sync.read(self._image(name, frame), location)
+                self.assertTrue(reading.is_clapboard, f"{name}-{frame}")
+                self.assertGreaterEqual(reading.confidence, 0.5, f"{name}-{frame}")
+            for frame in partial_clapboards:
+                reading = cwipc.sync.read(self._image(name, frame), location)
+                self.assertTrue(reading.is_partial_clapboard, f"{name}-{frame}")
+                self.assertFalse(reading.is_clapboard, f"{name}-{frame}")
+                self.assertEqual(reading.candidates, [], f"{name}-{frame}")
+
+    def test_locate_clapboard(self):
+        """locate() finds the strip in clapboard frames of a camera that doesn't show unlit LEDs (Orbbec,
+        #419), in either orientation (the tracker decides that from the readings)"""
+        import numpy as np
+        import cwipc.sync
+        for name, (values, clapboards, _, positions) in self.positioned.items():
+            spacing = cwipc.sync.StripLocation(positions=positions).spacing
+            for frame in clapboards:
+                location = cwipc.sync.locate(self._image(name, frame))
+                self.assertIsNotNone(location, f"{name}-{frame}: strip not located")
+                found = location.positions
+                if np.abs(found[::-1] - positions).max() < np.abs(found - positions).max():
+                    found = found[::-1].copy()
+                # Within the tracker's agreement tolerance, and good enough to read the values
+                self.assertLess(np.abs(found - positions).max(), 0.5 * spacing, f"{name}-{frame}")
+                for value_frame, value in values.items():
+                    reading = cwipc.sync.read(self._image(name, value_frame), cwipc.sync.StripLocation(positions=found))
+                    self.assertEqual(reading.candidates, [value], f"{name}-{value_frame} at the location from {frame}")
+
+    def test_problems(self):
+        """read() says why it gives no value: too dark, or the strip not at the location (#419)"""
+        import numpy as np
+        import cwipc.sync
+        for name, (values, _, _, positions) in self.positioned.items():
+            frame = list(values)[0]
+            image = self._image(name, frame)
+            location = cwipc.sync.StripLocation(positions=positions)
+            dark = (image * 0.05).astype(np.uint8)
+            self.assertEqual(cwipc.sync.read(dark, location).problem, cwipc.sync.ReadingProblem.TOO_DARK, f"{name}-{frame} darkened")
+            beside = cwipc.sync.StripLocation(positions=positions + [25, 0])
+            self.assertEqual(cwipc.sync.read(image, beside).problem, cwipc.sync.ReadingProblem.STRIP_NOT_SEEN, f"{name}-{frame} beside the strip")
+            outside = cwipc.sync.StripLocation(positions=positions + [1000, 0])
+            self.assertEqual(cwipc.sync.read(image, outside).problem, cwipc.sync.ReadingProblem.STRIP_NOT_SEEN, f"{name}-{frame} outside the image")
+
+    def test_tracker_step_time(self):
+        """With image times a step is judged by the time between the images: 7 steps in 1 ms isn't
+        plausible, in 4/30 s it is (the Tampere camera's counter: about 2 steps per frame at 30 fps)"""
+        import cwipc.sync
+        S, E = cwipc.sync.TrackerState, cwipc.sync.Evidence
+        serial = "141322251299"
+        first, last = self._image(serial, 250), self._image(serial, 254)     # values 114 and 121
+        for later, evidence, confidence in ((0.001, E.WEAK_AGAINST, 0.5040), (4 / 30, E.STRONG_FOR, 0.5995), (None, E.STRONG_FOR, 0.5995)):
+            with cwipc.sync.GrayCounterTracker(background_search=False) as tracker:
+                label = f"{serial}-254 at {later} s"
+                result = tracker.update(first, None if later is None else 0.0)
+                self.assertEqual(result.reading.candidates, [114], label)
+                result = tracker.update(last, later)
+                self.assertEqual(result.state, S.CHECKING, label)
+                self.assertEqual(result.reading.candidates, [121], label)
+                self.assertEqual(result.evidence, evidence, label)
+                self.assertAlmostEqual(result.location_confidence, confidence, places=4, msg=label)
+
+    def test_tracker_checking_limit(self):
+        """A location whose evidence balances out (alternating plausible and implausible steps) isn't checked
+        forever: after max_checking_frames images it is dropped and searched again"""
+        import cwipc.sync
+        S, E = cwipc.sync.TrackerState, cwipc.sync.Evidence
+        serial = "141322251299"
+        images = [self._image(serial, 250), self._image(serial, 254)]     # values 114 and 121, alternating
+        with cwipc.sync.GrayCounterTracker(background_search=False) as tracker:
+            for i in range(29):
+                result = tracker.update(images[i % 2])
+                self.assertEqual(result.state, S.CHECKING, f"image {i}")
+                self.assertEqual(result.searched, i == 0, f"image {i}")
+            self.assertAlmostEqual(result.location_confidence, 0.5006, places=4)
+            self.assertEqual(result.evidence, E.WEAK_AGAINST)
+            # The 30th image: dropped, searched again in the same image, a new location to check
+            self._update(tracker, images[29 % 2], "image 29", S.CHECKING, 0.5550, E.WEAK_FOR, [121], searched=True)
+
+    def test_timestamp_offset_meter(self):
+        """TimestampOffsetMeter: frame offset bounds from the step origin bounds and the step, their
+        intersection, nothing before 10 device readings, and a location that reads the counter at half
+        speed (one LED off, #413) becomes suspect after 3 implausible offsets, until the tracker has a new
+        location"""
+        import cwipc.sync
+        S, E = cwipc.sync.TrackerState, cwipc.sync.Evidence
+        step = 1 / 60
+
+        class FakeDevice(cwipc.sync.GrayCounterDevice):
+            """Step 0 started between host time 999.990 and 1000.000 s (a 10 ms round trip), 60 steps/s"""
+            def __init__(self, readings):
+                self.readings = [cwipc.sync.DeviceReading(step=0, ms_since_step=0, ms_since_clapboard_start=None, ms_since_clapboard_end=None,
+                                                          target_fps=30, received=1000.0, round_trip=0.010)] * readings
+                self._lock = __import__("threading").Lock()
+
+        def result(value, searched=False):
+            reading = cwipc.sync.Reading(value_min=value, value_max=value, candidates=[value], uncertain_bits=0, is_clapboard=False, confidence=1.0)
+            return cwipc.sync.TrackerResult(state=S.FOUND, location_confidence=0.9, reading=reading, location=None, evidence=E.STRONG_FOR, searched=searched)
+
+        def check(bounds, lower, upper):
+            self.assertAlmostEqual(bounds.lower, lower, places=6)
+            self.assertAlmostEqual(bounds.upper, upper, places=6)
+
+        # Too few device readings: nothing measured
+        meter = cwipc.sync.TimestampOffsetMeter(FakeDevice(readings=9))
+        self.assertEqual(meter.update(1010.0, result(600)), {})
+        meter = cwipc.sync.TimestampOffsetMeter(FakeDevice(readings=10))
+        # Step 600 shown from (999.990..1000.000) + 10 s for one step: captured between 1009.990 and 1010.0167
+        check(meter.update(1010.010, result(600))["frame"], 0.010 - step, 0.020)
+        shown = 1000.0 + 604 * step
+        check(meter.update(1010.075, result(604))["frame"], 1010.075 - shown - step, 1010.075 - shown + 0.010)
+        # Half speed (one LED off): value 300 at 1010 s is 5 s off: left out, suspect after 3 in a row
+        for i in range(3):
+            self.assertFalse(meter.suspect, f"implausible {i}")
+            self.assertEqual(meter.update(1010.0 + i / 15, result(300 + 2 * i)), {})
+        self.assertTrue(meter.suspect)
+        self.assertEqual(meter.implausible, 3)
+        self.assertAlmostEqual(meter.last_implausible, 1010.0 + 2 / 15 - (1000.0 + 304 * step) + (0.010 - step) / 2, places=6)
+        # While suspect, even a matching value isn't measured; a new location clears it
+        self.assertEqual(meter.update(1011.0, result(660)), {})
+        check(meter.update(1011.0, result(660, searched=True))["frame"], -step, 0.010)
+        self.assertFalse(meter.suspect)
+        stats = meter.statistics()["frame"]
+        self.assertEqual(stats.count, 3)
+        check(stats.intersection, 0.010 - step, 0.010)
+        self.assertTrue(stats.consistent)
+
+    def test_tracker_without_strip(self):
+        """Images without a strip: the tracker keeps searching, and gives no reading"""
+        import numpy as np
+        import cwipc.sync
+        with cwipc.sync.GrayCounterTracker(background_search=False) as tracker:
+            for _ in range(5):
+                result = tracker.update(np.zeros((120, 160, 3), dtype=np.uint8))
+                self.assertEqual(result.state, cwipc.sync.TrackerState.SEARCHING)
+                self.assertEqual(result.location_confidence, 0)
+                self.assertIsNone(result.reading)
+                self.assertIsNone(result.location)
 
 if __name__ == '__main__':
     unittest.main()

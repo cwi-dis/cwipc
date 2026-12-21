@@ -23,6 +23,8 @@ def main():
     parser.add_argument("--rgb_cw", action="store_true", help="When showing RGB captures first rotate the 90 degrees clockwise")
     parser.add_argument("--rgb_ccw", action="store_true", help="When showing RGB captures first rotate the 90 degrees counterclockwise")
     parser.add_argument("--rgb_full", action="store_true", help="When showing RGB captures don't scale and combine but show every image in its own window")
+    parser.add_argument("--graycounter", action="store_true", help="Show RGB captures (implies --rgb) with a GrayCounter LED strip found and read in each camera's image")
+    parser.add_argument("--graycounter-device", metavar="ADDRESS", help="With --graycounter (implied): the GrayCounter's address (IPv4 or name). It is asked once a second when it showed what, and each camera's timestamp offset (colour timestamp minus capture moment) is shown: the range all frames allow, from every frame and from the clapboards, with a summary at the end")
     parser.add_argument("--timestamps", action="store_true", help="Print detailed timestamp information about every point cloud displayed")
     parser.add_argument("--latencies", action="store", metavar="FILE", help="Output grab latencies to FILE (or - for stdout)")
     parser.add_argument("--help_commands", action="store_true", help="List interactive commands and exit")
@@ -34,6 +36,14 @@ def main():
     #
     # Create source
     #
+    if args.graycounter_device:
+        # Before the cameras are opened: a GrayCounter that isn't there is a plain error, not a traceback
+        from ..sync import GrayCounterDevice, GrayCounterDeviceError
+        try:
+            GrayCounterDevice(args.graycounter_device).check()
+        except GrayCounterDeviceError as e:
+            print(f"cwipc view: {e}", file=sys.stderr)
+            sys.exit(1)
     sourceFactory = activesource_factory_from_args(args)
     source = sourceFactory()
     if not args.nodisplay:
@@ -41,11 +51,13 @@ def main():
     else:
         visualizer = None
 
-    if args.timestamps:
+    if args.graycounter_device:
+        args.graycounter = True
+    if args.timestamps or args.graycounter_device:
         source.request_metadata("timestamps")
     if args.skeleton:
         source.request_metadata("skeleton")
-    if args.rgb:
+    if args.rgb or args.graycounter:
         source.request_metadata("rgb")
 
     sourceServer = SourceServer(source, visualizer, args)

@@ -293,6 +293,9 @@ class SourceServer:
         self.times_grab : List[float] = []
         self.pointcounts_grab : List[int] = []
         self.latency_grab : List[float] = []
+        """Per point cloud: the time get() returned it minus its timestamp (seconds)."""
+        self.feed_wait : List[float] = []
+        """Per point cloud: how long handing it to the viewer took (seconds). Long means the viewer is slow."""
         self.lastGrabTime = None
         self.fps = None
         self.stopped = False
@@ -382,6 +385,7 @@ class SourceServer:
                     pc = filter.filter(pc)
                 self.pointcounts_grab.append(pc.count())
                 pc_timestamp = pc.timestamp()/1000.0
+                self.latency_grab.append(self.lastGrabTime-pc_timestamp)
                 if self.verbose: print(f'grab: captured {pc.count()} points, ts={pc.timestamp()}')
                 t1 = time.time()
                 if self.viewer: 
@@ -393,9 +397,9 @@ class SourceServer:
                         self.stop()
                         continue
                     self.viewer.feed(pc)
+                    self.feed_wait.append(time.time()-t1)
                 else:
                     pc = None
-                self.latency_grab.append(time.time()-pc_timestamp)
             self.times_grab.append(t1-t0)
             if self.count != None:
                 self.count -= 1
@@ -407,6 +411,7 @@ class SourceServer:
         self.print1stat('capture_duration', self.times_grab)
         self.print1stat('capture_pointcount', self.pointcounts_grab, isInt=True)
         self.print1stat('capture_latency', self.latency_grab)
+        self.print1stat('feed_wait', self.feed_wait)
         if self.grabber:
             self.grabber.statistics()
         for filter in self.pc_filters:

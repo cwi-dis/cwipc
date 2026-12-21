@@ -1,6 +1,6 @@
 import os
 import sys
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import time
 import subprocess
 import shutil
@@ -57,13 +57,30 @@ q,ESC         Quit
                 rgb_cw=False,
                 rgb_ccw=False,
                 rgb_full=False,
+                graycounter=False,
+                graycounter_device=None,
                 timestamps=False,
                 endpaused=False,
                 nodrop=False,
                 verbose=False,
             )
+        if getattr(self.args, "graycounter_device", None):
+            self.args.graycounter = True
+        if getattr(self.args, "graycounter", False):
+            self.args.rgb = True
         if self.args.rgb_cw or self.args.rgb_ccw or self.args.rgb_full:
             self.args.rgb = True
+        # With graycounter: a GrayCounterTracker per camera serial, and the RGB images drawn with what it sees
+        self.graycounter_trackers : Dict[str, Any] = {}
+        self.graycounter_images : Dict[str, Any] = {}
+        self.graycounter_timestamp : Optional[int] = None
+        # With graycounter_device: the GrayCounter asked once a second, and a TimestampOffsetMeter per camera serial
+        self.graycounter_device : Optional[Any] = None
+        self.graycounter_offsets : Dict[str, Any] = {}
+        if getattr(self.args, "graycounter_device", None):
+            from ..sync import GrayCounterDevice
+            self.graycounter_device = GrayCounterDevice(self.args.graycounter_device)
+            self.graycounter_device.start_polling()
         self.forcedrop : bool = False
         self.paused : bool = False
         self.single_step : bool = False
@@ -188,6 +205,15 @@ q,ESC         Quit
                 pc = self.input_queue.get(block=False)
         except queue.Empty:
             pass
+        for tracker in self.graycounter_trackers.values():
+            tracker.close()
+        if self.graycounter_device is not None:
+            self.graycounter_device.stop_polling()
+            for serial, meter in self.graycounter_offsets.items():
+                for kind, stats in meter.statistics().items():
+                    print(f"graycounter {serial}: {kind} offset: {stats if stats is not None else 'no measurements'}")
+                if meter.implausible:
+                    print(f"graycounter {serial}: {meter.implausible} frame offsets left out as implausible (the value didn't match the device)")
         if self.args.rgb:
             import cv2
             if self.args.rgb_full:
@@ -360,6 +386,8 @@ q,ESC         Quit
         if not metadata:
             return
         per_camera_images = metadata.get_all_images("rgb.")
+        if getattr(self.args, "graycounter", False):
+            per_camera_images = self._draw_graycounter(pc, per_camera_images)
         if self.args.rgb_full:
             
             for name, image in per_camera_images.items():
@@ -387,6 +415,50 @@ q,ESC         Quit
         cv2.imshow("RGB", full_image)
         cv2.waitKey(1)
     
+    def _draw_graycounter(self, pc : cwipc_pointcloud_wrapper, images : Dict[str, Any]) -> Dict[str, Any]:
+        """Feed each camera's image to its GrayCounterTracker (once per point cloud: draw_rgb() is called
+        again while paused) and return the images with the strip drawn on them."""
+        from ..sync import GrayCounterTracker, TimestampOffsetMeter, draw_tracker_result
+        if pc.timestamp() != self.graycounter_timestamp:
+            self.graycounter_timestamp = pc.timestamp()
+            color_timestamps = self._color_timestamps(pc)
+            for serial, image in images.items():
+                if serial not in self.graycounter_trackers:
+                    self.graycounter_trackers[serial] = GrayCounterTracker()
+                # The camera's colour timestamp (ms), else the point cloud's
+                frame_time = color_timestamps.get(serial, pc.timestamp()) / 1000
+                result = self.graycounter_trackers[serial].update(image, frame_time)
+                lines = []
+                if self.graycounter_device is not None:
+                    if serial not in self.graycounter_offsets:
+                        self.graycounter_offsets[serial] = TimestampOffsetMeter(self.graycounter_device)
+                    meter = self.graycounter_offsets[serial]
+                    meter.update(frame_time, result)
+                    for kind, stats in meter.statistics().items():
+                        if stats is not None:
+                            bounds = f"{stats.intersection}" if stats.consistent else "INCONSISTENT"
+                            lines.append(f"{kind} offset: {bounds}, n={stats.count}")
+                    if not lines:
+                        lines.append(f"offset: waiting ({len(self.graycounter_device.readings)} device readings)")
+                    if meter.suspect and meter.last_implausible is not None:
+                        lines.append(f"location suspect: value doesn't match the device ({meter.last_implausible:.1f} s)")
+                self.graycounter_images[serial] = draw_tracker_result(image, result, lines)
+        return {serial : self.graycounter_images.get(serial, image) for serial, image in images.items()}
+
+    def _color_timestamps(self, pc : cwipc_pointcloud_wrapper) -> Dict[str, int]:
+        """Per camera serial, the colour timestamp from the "timestamps" metadata (if requested)."""
+        result : Dict[str, int] = {}
+        metadata = pc.access_metadata()
+        if not metadata:
+            return result
+        for i in range(metadata.count()):
+            name = metadata.name(i)
+            if name.startswith("timestamps."):
+                fields = metadata._parse_aux_description(metadata.description(i))
+                if "color_timestamp" in fields:
+                    result[name[len("timestamps."):]] = int(fields["color_timestamp"])
+        return result
+
     def reload_cameraconfig(self) -> None:
         """Reload the cameras. Call after changing cameraconfig.json."""
         assert self.source

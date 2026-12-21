@@ -24,8 +24,8 @@ Run with the cwipc venv active (`source scripts/activate`).
 - `capture.py CAMERACONFIG OUTDIR`: play back a recording (or capture live) and save per camera per
   frame the RGB image, or with `--box` only a crop around the strip, plus `timestamps.csv` with the
   per-camera timestamps.
-- `measure.py DIR --learn FIRST LAST`: run a `GrayCounterTracker` per camera: learning phase on the
-  given frames, measuring phase on all. Prints the verdict per camera, writes `DIR/readings.csv`.
+- `measure.py DIR`: run a `GrayCounterTracker` per camera over all frames (search in the foreground).
+  Prints the tracker state changes per camera, writes `DIR/readings.csv` (values only in state found).
 - `fit.py DIR/readings.csv --frames FIRST LAST`: per camera, a robust straight-line fit of counter
   value against `color_timestamp` for each stretch between clapboards.
 
@@ -48,7 +48,7 @@ point clouds, and shouldn't change the RGB images or timestamps (not checked).
 ```
 python capture.py .../cameraconfig4cam.json OUTDIR --count 900 \
     --box 141322251299:12,100,282,399 --box 142422250195:220,260,340,429
-python measure.py OUTDIR --learn 300 600
+python measure.py OUTDIR
 python fit.py OUTDIR/readings.csv --frames 193 449
 ```
 
