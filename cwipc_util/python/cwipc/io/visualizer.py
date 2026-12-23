@@ -33,7 +33,7 @@ m             Toggle tile selection mask mode
 i             Toggle tile selection index mode
 f             Colorize points to show contributing cameras
 r             Toggle skeleton rendering (only if executed with --skeleton)
-w             Write PLY file
+w             Write PLY file (with --rgb also the RGB image of every camera, as PNG)
 t             Timelapse: like w but after a 5 second delay
 p             Timelapse pause: pause after 5 seconds
 z             Next tile quality selection (if available)
@@ -390,6 +390,23 @@ q,ESC         Quit
         filename = f'pointcloud_{self.current_pc.timestamp()}.ply'
         cwipc_write(filename, self.current_pc, True) #writing in binary
         print(f'Saved as {filename} in {os.getcwd()}')
+        if self.args.rgb:
+            self.write_current_rgb()
+
+    def write_current_rgb(self) -> None:
+        """Save the RGB image of every camera of the current point cloud as it came from the camera (nothing
+        drawn on it), as <timestamp>.<serial>.png like cwipc timing --savergb."""
+        import cv2
+        assert self.current_pc
+        metadata = self.current_pc.access_metadata()
+        if not metadata:
+            return
+        for serial, image in metadata.get_all_images("rgb.").items():
+            filename = f"{self.current_pc.timestamp()}.{serial}.png"
+            if cv2.imwrite(filename, image):
+                print(f'Saved as {filename} in {os.getcwd()}')
+            else:
+                print(f'Error: failed to write {filename}', file=sys.stderr)
 
     def draw_rgb(self, pc : cwipc_pointcloud_wrapper) -> None:
         """Draw a window with the RGB data of all cameras."""
