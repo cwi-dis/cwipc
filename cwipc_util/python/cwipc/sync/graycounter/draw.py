@@ -17,18 +17,20 @@ _STATE_COLORS = {
 }
 """BGR colour per tracker state: grey, yellow, green, red."""
 
-_CHAIN_COLOR = (160, 160, 160)
+_CHAIN_COLOR = (255, 255, 0)
 _STRIP_COLOR = (0, 140, 255)
-_SPOT_COLOR = (255, 255, 0)
+_MAX_LABELLED_CANDIDATES = 10
+"""With more candidates than this the reasons aren't drawn: they would pile up unreadably."""
+_SPOT_COLOR = (255, 255, 255)
 
 def compose_strip_view(image : BGRImage, view : StripView, *, show_spots : bool = False) -> BGRImage:
     """A copy of the image with the strip view drawn on it: the box around the strip (in the colour of the
     tracker state; nothing on the LEDs themselves, so they stay visible), and at the top left the status
     lines, then the loupe with the ideal strip directly below it.
 
-    Without a confirmed location also the candidates of the last search: chains as thin grey lines, strips
-    as thin orange boxes with why they were rejected; with show_spots the spots as cyan dots (in a lit
-    scene there can be hundreds)."""
+    Without a confirmed location also the candidates of the last search: boxes around them, cyan for
+    chains and orange for strips, with why they were rejected when there are only a few; with show_spots
+    the spots as white dots (in a lit scene there can be hundreds)."""
     out = image.copy()
     height, width = out.shape[:2]
     thickness = max(1, int(round(width / 800)))
@@ -36,16 +38,18 @@ def compose_strip_view(image : BGRImage, view : StripView, *, show_spots : bool 
     if show_spots and view.spots is not None:
         for x, y in view.spots:
             cv2.circle(out, (int(round(x)), int(round(y))), thickness, _SPOT_COLOR, -1)
+    labelled = len(view.candidates) <= _MAX_LABELLED_CANDIDATES
     for candidate in view.candidates:
         points = np.round(candidate.positions).astype(np.int32)
-        if candidate.kind == "chain":
-            cv2.polylines(out, [points], isClosed=False, color=_CHAIN_COLOR, thickness=1, lineType=cv2.LINE_AA)
+        candidate_color = _CHAIN_COLOR if candidate.kind == "chain" else _STRIP_COLOR
+        # A box around it, not a line through it: the LEDs must stay visible
+        cv2.polylines(out, [np.round(_box(candidate.positions)).astype(np.int32)], isClosed=True, color=candidate_color, thickness=thickness, lineType=cv2.LINE_AA)
+        if not labelled:
             continue
-        cv2.polylines(out, [np.round(_box(candidate.positions)).astype(np.int32)], isClosed=True, color=_STRIP_COLOR, thickness=1, lineType=cv2.LINE_AA)
         label_at = (int(points[:, 0].max()) + 4, int(points[:, 1].min()) + 4)
         small = width / 2400
         cv2.putText(out, candidate.reason, label_at, cv2.FONT_HERSHEY_SIMPLEX, small, (0, 0, 0), 3 * thickness, cv2.LINE_AA)
-        cv2.putText(out, candidate.reason, label_at, cv2.FONT_HERSHEY_SIMPLEX, small, _STRIP_COLOR, thickness, cv2.LINE_AA)
+        cv2.putText(out, candidate.reason, label_at, cv2.FONT_HERSHEY_SIMPLEX, small, candidate_color, thickness, cv2.LINE_AA)
     if view.box is not None:
         cv2.polylines(out, [np.round(view.box).astype(np.int32)], isClosed=True, color=color, thickness=thickness, lineType=cv2.LINE_AA)
     scale = width / 1200
