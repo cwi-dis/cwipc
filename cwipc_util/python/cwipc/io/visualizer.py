@@ -37,7 +37,7 @@ w             Write PLY file
 t             Timelapse: like w but after a 5 second delay
 p             Timelapse pause: pause after 5 seconds
 z             Next tile quality selection (if available)
-g             Toggle GrayCounter search spots (only with --graycounter)
+g             GrayCounter search: switch between candidates and spots (only with --graycounter)
 c             Reload cameraconfig
 e             Edit cameraconfig
 ?,h           Help
@@ -373,7 +373,7 @@ q,ESC         Quit
             self.recompute_display_pc = True
         elif cmd == 'g':
             self.graycounter_spots = not self.graycounter_spots
-            print(f"graycounter: search spots {'shown' if self.graycounter_spots else 'hidden'}", file=sys.stderr)
+            print(f"graycounter: showing search {'spots' if self.graycounter_spots else 'candidates'}", file=sys.stderr)
         elif cmd == 'z':
             if self.source and hasattr(self.source, "select_next_tile_quality"):
                 selection = self.source.select_next_tile_quality()

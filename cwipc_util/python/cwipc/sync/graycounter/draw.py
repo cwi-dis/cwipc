@@ -28,9 +28,9 @@ def compose_strip_view(image : BGRImage, view : StripView, *, show_spots : bool 
     tracker state; nothing on the LEDs themselves, so they stay visible), and at the top left the status
     lines, then the loupe with the ideal strip directly below it.
 
-    Without a confirmed location also the candidates of the last search: boxes around them, cyan for
-    chains and orange for strips, with why they were rejected when there are only a few; with show_spots
-    the spots as white dots (in a lit scene there can be hundreds)."""
+    Without a confirmed location also what the last search found: the candidates as boxes around them,
+    cyan for chains and orange for traced strips, with why they were rejected when there are only a few;
+    or, with show_spots, instead the spots as white dots (in a lit scene there can be hundreds)."""
     out = image.copy()
     height, width = out.shape[:2]
     thickness = max(1, int(round(width / 800)))
@@ -38,8 +38,9 @@ def compose_strip_view(image : BGRImage, view : StripView, *, show_spots : bool 
     if show_spots and view.spots is not None:
         for x, y in view.spots:
             cv2.circle(out, (int(round(x)), int(round(y))), thickness, _SPOT_COLOR, -1)
-    labelled = len(view.candidates) <= _MAX_LABELLED_CANDIDATES
-    for candidate in view.candidates:
+    candidates = [] if show_spots else view.candidates
+    labelled = len(candidates) <= _MAX_LABELLED_CANDIDATES
+    for candidate in candidates:
         points = np.round(candidate.positions).astype(np.int32)
         candidate_color = _CHAIN_COLOR if candidate.kind == "chain" else _STRIP_COLOR
         # A box around it, not a line through it: the LEDs must stay visible

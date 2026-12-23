@@ -20,8 +20,16 @@ Terms used here:
   TrackerState: searching, checking, found, lost).
 - check: what each image says about the location (an Evidence), which moves the location confidence.
 - nearby search: locate() on a crop around a lost location, before searching the whole image.
-- search report: what one locate() found on the way (spots, chains, strips), with why each candidate
-  was rejected (a SearchReport of Candidates), for showing why the strip isn't found.
+- search report: what one locate() found on the way, for showing why the strip isn't found (a
+  SearchReport). In the order locate() makes them:
+  - spot: a small bright point in the image, an LED or anything else small and bright.
+  - chain: a row of at least min_chain spots with even steps.
+  - trace: following a chain LED by LED in both directions until the strip ends; it must give exactly
+    18 positions. A step, not a thing.
+  - traced strip: the 18 positions of a successful trace, still to be checked (straightness, profile
+    score). The best one is the location locate() returns.
+  - candidate: a chain or traced strip in the report, with why it was rejected (a Candidate). Not to be
+    confused with Reading.candidates, the counter values an image is consistent with.
 - strip view: what the tracker saw in one image, as data for a GUI (a StripView, see view.py); a
   compositor draws it (compose_strip_view() for cwipc view).
 - device: the GrayCounter itself, asked over the network when it showed what (a GrayCounterDevice).

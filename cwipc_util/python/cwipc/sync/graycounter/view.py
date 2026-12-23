@@ -9,8 +9,8 @@ Terms used here:
   the left, enlarged with nearest-neighbour scaling so it shows the camera's own pixels.
 - ideal strip: what was read, as a clean row of 18 squares at the same scale as the loupe: LED k is at
   the same x in both.
-- search report: what the last locate() found on the way: spots, chains, strips (a SearchReport).
-- candidate: one chain or strip from a search report, with why it was rejected (a Candidate). Shown only
+- search report: what the last locate() found on the way: spots, chains, traced strips (a SearchReport).
+- candidate: one chain or traced strip from a search report, with why it was rejected (a Candidate). Shown only
   while there is no confirmed location.
 """
 from collections import Counter
@@ -79,7 +79,7 @@ class StripView:
     """Shape (N, 2): the spots of the last search. None when the location is confirmed (state found) or
     before the first search has finished."""
     candidates : List[Candidate] = field(default_factory=list)
-    """The chains and strips of the last search, with why each was rejected. Empty when the location is
+    """The chains and traced strips of the last search, with why each was rejected. Empty when the location is
     confirmed."""
 
 def make_strip_view(image : BGRImage, result : TrackerResult, extra_lines : Sequence[str] = ()) -> StripView:
@@ -154,13 +154,13 @@ def _status(result : TrackerResult) -> str:
     return text
 
 def _search_summary(spots : npt.NDArray[np.float64], candidates : List[Candidate]) -> List[str]:
-    """How many spots, then a line each for the chains and the strips: how many were rejected for what."""
+    """How many spots, then a line each for the chains and the traced strips: how many were rejected for what."""
     lines = [f"last search: {len(spots)} spots"]
-    for kind in ("chain", "strip"):
+    for kind in ("chain", "traced strip"):
         reasons = Counter(_reason_group(c) for c in candidates if c.kind == kind and c.reason != "best")
         if reasons:
             lines.append(f"{kind}s: " + ", ".join(f"{count} {reason}" for reason, count in reasons.most_common()))
-        elif kind == "chain" and not any(c.kind == "strip" for c in candidates):
+        elif kind == "chain" and not any(c.kind == "traced strip" for c in candidates):
             lines.append("no chains")
     return lines
 

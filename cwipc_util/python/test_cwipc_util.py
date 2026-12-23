@@ -1241,7 +1241,7 @@ class TestGrayCounter(unittest.TestCase):
         np.testing.assert_array_equal(location.positions, cwipc.sync.locate(image).positions)
         best = [c for c in report.candidates if c.reason == "best"]
         self.assertEqual(len(best), 1)
-        self.assertEqual(best[0].kind, "strip")
+        self.assertEqual(best[0].kind, "traced strip")
         # locate() may reverse the strip afterwards for its orientation
         self.assertIn(True, [np.array_equal(best[0].positions, p) for p in (location.positions, location.positions[::-1])])
         self.assertGreater(len(report.spots), 0)

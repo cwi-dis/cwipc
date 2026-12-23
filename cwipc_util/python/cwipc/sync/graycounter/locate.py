@@ -15,8 +15,8 @@ __all__ = ["locate", "SearchReport", "Candidate"]
 class Candidate:
     """Something locate() considered on the way to the strip (cwi-dis/cwipc#430)."""
     kind : str
-    """"chain": a chain of spots that _fit_strip() couldn't follow to exactly 18 LEDs; "strip": a traced
-    strip of 18 LEDs."""
+    """"chain": a chain of spots that _fit_strip() couldn't follow to exactly 18 LEDs; "traced strip": the
+    18 positions a trace of a chain gave (not yet the strip: it may still be rejected)."""
     positions : npt.NDArray[np.float64]
     """Shape (N, 2): the spots of the chain, or the 18 LED positions of the strip."""
     reason : str
@@ -30,7 +30,7 @@ class SearchReport:
     spots : npt.NDArray[np.float64] = field(default_factory=lambda: np.zeros((0, 2)))
     """Shape (N, 2): the small bright spots, over all kernel sizes (a spot can be there more than once)."""
     candidates : List[Candidate] = field(default_factory=list)
-    """The chains and strips, each once (the same chain is found with several kernel sizes and seed sets)."""
+    """The chains and traced strips, each once (the same chain is found with several kernel sizes and seed sets)."""
 
     def shifted(self, offset : npt.NDArray[np.float64]) -> "SearchReport":
         """The same report with all positions moved by offset (for a search in a crop of the image)."""
@@ -137,7 +137,7 @@ def locate(
       end LEDs are saturated: GrayCounterTracker decides the orientation from the readings.
 
     The names are fields of GrayCounterParameters. Returns None if nothing that looks like a strip was found.
-    With report, what was found on the way (spots, chains, strips and why each was rejected) is added to it.
+    With report, what was found on the way (spots, chains, traced strips and why each was rejected) is added to it.
     """
     p = parameters or GrayCounterParameters()
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
@@ -166,17 +166,17 @@ def locate(
                     continue
                 if np.linalg.norm(candidate[-1] - candidate[0]) < p.min_spacing * (GRAYCOUNTER_LED_COUNT - 1):
                     if report is not None:
-                        report._add(Candidate("strip", candidate, "doubles back"), seen)
+                        report._add(Candidate("traced strip", candidate, "doubles back"), seen)
                     continue    # too short to be a strip (the trace doubled back on itself)
                 if _bend(candidate) > p.max_bend:
                     if verbose:
                         print(f"graycounter.locate: strip from {np.round(candidate[0], 1)} to {np.round(candidate[-1], 1)} not straight: {_bend(candidate):.2f}")
                     if report is not None:
-                        report._add(Candidate("strip", candidate, f"bent {_bend(candidate):.2f}"), seen)
+                        report._add(Candidate("traced strip", candidate, f"bent {_bend(candidate):.2f}"), seen)
                     continue
                 score = float(_profile_scores(gray, candidate[0:1], candidate[-1:])[0])
                 if report is not None:
-                    strips.append(Candidate("strip", candidate, "", score))
+                    strips.append(Candidate("traced strip", candidate, "", score))
                 if verbose:
                     print(f"graycounter.locate: chain of {len(chain)} spots: strip from {np.round(candidate[0], 1)} to {np.round(candidate[-1], 1)}, score {score:.2f}")
                 if score > best_score:
