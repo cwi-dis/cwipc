@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Various Orbbec fixes (#404, #406, #407, #410, #417)
 - GrayCounter detector (`cwipc.sync`), tracked live in `cwipc timing` and `cwipc view`, with per-camera timestamp offset from the GrayCounter device (#411, #419, #413)
 - `capture_latency` statistic no longer includes time spent waiting for the viewer (#425)
+- `cwipc view` shows what the GrayCounter detector sees and searched, as a strip view other GUIs can use too (#430)
+- `cwipc view` takes keys in the RGB window too, and no longer ignores some (#432)
 - Documentation on using a source-built cwipc in another application
 
 ## [8.3.1] - 2026-12-03

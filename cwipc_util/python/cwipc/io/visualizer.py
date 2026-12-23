@@ -44,6 +44,9 @@ e             Edit cameraconfig
 q,ESC         Quit
     """
 
+    COMMANDS = "?h\x1bq .<+-cefwtpamirsnzg0123456789"
+    """The keys handled by interact_visualiser(), in the point cloud window and in the RGB window."""
+
     def __init__(self, verbose=False, nodrop=False, args : Optional[argparse.Namespace]=None, title="cwipc view", **kwargs):
         self.title : str = title
         self.visualiser : Optional[cwipc_sink_wrapper] = None
@@ -75,6 +78,7 @@ q,ESC         Quit
         self.graycounter_trackers : Dict[str, Any] = {}
         self.graycounter_views : Dict[str, Any] = {}     # per camera serial: the image and its StripView
         self.graycounter_spots = False
+        self.rgb_window_cmd = '\0'      # a key pressed in the RGB window, handled by the next interact_visualiser()
         self.graycounter_timestamp : Optional[int] = None
         # With graycounter_device: the GrayCounter asked once a second, and a TimestampOffsetMeter per camera serial
         self.graycounter_device : Optional[Any] = None
@@ -275,7 +279,10 @@ q,ESC         Quit
         """Allow user interaction with the visualizer."""
         assert self.visualiser
         interaction_duration = 500 // self.display_fps
-        cmd = self.visualiser.interact(None, "?h\x1bq .<+-cefwtpamirsnz0123456789", interaction_duration)
+        cmd = self.visualiser.interact(None, self.COMMANDS, interaction_duration)
+        if cmd == '\0' and self.rgb_window_cmd != '\0':
+            cmd = self.rgb_window_cmd
+        self.rgb_window_cmd = '\0'
         # First handle the timelapse
         if self.timelapse_write_at > 0:
             now = time.time()
@@ -366,6 +373,7 @@ q,ESC         Quit
             self.recompute_display_pc = True
         elif cmd == 'g':
             self.graycounter_spots = not self.graycounter_spots
+            print(f"graycounter: search spots {'shown' if self.graycounter_spots else 'hidden'}", file=sys.stderr)
         elif cmd == 'z':
             if self.source and hasattr(self.source, "select_next_tile_quality"):
                 selection = self.source.select_next_tile_quality()
@@ -396,7 +404,7 @@ q,ESC         Quit
             
             for name, image in per_camera_images.items():
                 cv2.imshow(name, image)
-            cv2.waitKey(1)
+            self._rgb_window_key(cv2.waitKey(1))
             return
         # Combine images into a single window to show
         all_images = list(per_camera_images.values())
@@ -417,8 +425,14 @@ q,ESC         Quit
             new_w = int(w*scale)
             full_image = cv2.resize(full_image, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
         cv2.imshow("RGB", full_image)
-        cv2.waitKey(1)
+        self._rgb_window_key(cv2.waitKey(1))
     
+    def _rgb_window_key(self, key : int) -> None:
+        """Remember a key pressed in the RGB window(s), so interact_visualiser() handles it like one pressed
+        in the point cloud window. Before, cv2.waitKey() read such keys and threw them away."""
+        if key >= 0 and chr(key & 0xff) in self.COMMANDS:
+            self.rgb_window_cmd = chr(key & 0xff)
+
     def _draw_graycounter(self, pc : cwipc_pointcloud_wrapper, images : Dict[str, Any]) -> Dict[str, Any]:
         """Feed each camera's image to its GrayCounterTracker (once per point cloud: draw_rgb() is called
         again while paused) and return the images with the strip drawn on them."""
