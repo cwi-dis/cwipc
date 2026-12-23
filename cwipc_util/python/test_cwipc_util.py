@@ -1195,6 +1195,39 @@ class TestGrayCounter(unittest.TestCase):
         check(stats.intersection, 0.010 - step, 0.010)
         self.assertTrue(stats.consistent)
 
+    def test_strip_view(self):
+        """make_strip_view() at a known location (#430): status line, LED kinds from the value's Gray code,
+        sizes of the box, loupe and ideal strip; a clapboard; no location; and the cwipc view compositor"""
+        import cwipc.sync
+        S, E, K = cwipc.sync.TrackerState, cwipc.sync.Evidence, cwipc.sync.LedKind
+        values, clapboards, _, positions = self.positioned["orbbec-day"]
+        location = cwipc.sync.StripLocation(positions=positions)
+        image = self._image("orbbec-day", 53)
+        reading = cwipc.sync.read(image, location)
+        result = cwipc.sync.TrackerResult(state=S.FOUND, location_confidence=0.9, reading=reading, location=location, evidence=E.STRONG_FOR)
+        view = cwipc.sync.make_strip_view(image, result, ["extra"])
+        self.assertEqual(view.status_lines, ["found-graycounter-strip (0.90): 8698", "extra"])
+        gray = 8698 ^ (8698 >> 1)
+        expected = [K.RED_END] + [K.ON if gray & (1 << bit) else K.OFF for bit in range(16)] + [K.BLUE_END]
+        self.assertEqual([led.kind for led in view.leds], expected)
+        self.assertEqual(view.box.shape, (4, 2))
+        self.assertEqual(view.loupe.shape, (72, 432, 3))
+        self.assertEqual(view.ideal.shape, (24, 432, 3))
+        self.assertEqual(cwipc.sync.compose_strip_view(image, view).shape, image.shape)
+        # A clapboard: all data LEDs clapboard
+        clapboard = cwipc.sync.read(self._image("orbbec-day", clapboards[0]), location)
+        result = cwipc.sync.TrackerResult(state=S.FOUND, location_confidence=0.9, reading=clapboard, location=location, evidence=E.NONE)
+        kinds = [led.kind for led in cwipc.sync.make_strip_view(image, result).leds]
+        self.assertEqual(kinds, [K.RED_END] + [K.CLAPBOARD] * 16 + [K.BLUE_END])
+        # No location: status only
+        result = cwipc.sync.TrackerResult(state=S.SEARCHING, location_confidence=0, reading=None, location=None, evidence=E.NONE)
+        view = cwipc.sync.make_strip_view(image, result)
+        self.assertEqual(view.status_lines, ["searching-graycounter-strip (0.00)"])
+        self.assertIsNone(view.box)
+        self.assertIsNone(view.loupe)
+        self.assertEqual(view.leds, [])
+        self.assertEqual(cwipc.sync.compose_strip_view(image, view).shape, image.shape)
+
     def test_tracker_without_strip(self):
         """Images without a strip: the tracker keeps searching, and gives no reading"""
         import numpy as np
