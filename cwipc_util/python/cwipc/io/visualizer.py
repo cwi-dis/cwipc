@@ -477,12 +477,21 @@ q,ESC         Quit
                         lines.append(f"offset: waiting ({len(self.graycounter_device.readings)} device readings)")
                     if meter.suspect and meter.last_implausible is not None:
                         lines.append(f"location suspect: value doesn't match the device ({meter.last_implausible:.1f} s)")
-                self.graycounter_views[serial] = (image, make_strip_view(image, result, lines))
+                self.graycounter_views[serial] = (image, make_strip_view(image, result, lines), lines)
+        else:
+            # The same point cloud again (paused): show a search that has finished meanwhile, for this image
+            for serial, tracker in self.graycounter_trackers.items():
+                if serial not in self.graycounter_views:
+                    continue
+                result = tracker.refresh()
+                if result is not None:
+                    view_image, _, lines = self.graycounter_views[serial]
+                    self.graycounter_views[serial] = (view_image, make_strip_view(view_image, result, lines), lines)
         # Composed every time, so the g key also works while paused
         composed = {}
         for serial, image in images.items():
             if serial in self.graycounter_views:
-                view_image, view = self.graycounter_views[serial]
+                view_image, view, _ = self.graycounter_views[serial]
                 composed[serial] = compose_strip_view(view_image, view, show_spots=self.graycounter_spots)
             else:
                 composed[serial] = image

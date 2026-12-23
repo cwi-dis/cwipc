@@ -123,6 +123,9 @@ class GrayCounterTracker:
         self._future = None
         self.search_report : Optional[SearchReport] = None
         """What the last finished search found on the way (see TrackerResult.search_report)."""
+        self._last_image : Optional[BGRImage] = None
+        self._search_of_last_image = False     # the running search is of the image of the last update()
+        self._last_result : Optional[TrackerResult] = None
 
     def close(self) -> None:
         """Stop the background thread (if any). A running search is finished first."""
@@ -145,7 +148,9 @@ class GrayCounterTracker:
         frames don't make the values look implausible. Without it, consecutive images are assumed
         (max_step)."""
         self._time = time
+        self._last_image = image.copy() if self.background_search else None
         searched = self._collect_search()
+        self._search_of_last_image = False      # a search still running is of an earlier image
         reading, evidence = self._observe(image)
         if self._search_needed():
             if self.background_search:
@@ -156,8 +161,33 @@ class GrayCounterTracker:
                 if self._apply_search(*self._search(image, self.location, nearby), nearby):
                     searched = True
                     reading, evidence = self._observe(image)
-        return TrackerResult(state=self.state, location_confidence=self.location_confidence, reading=reading,
+        self._last_result = TrackerResult(state=self.state, location_confidence=self.location_confidence, reading=reading,
                              location=self.location, evidence=evidence, searched=searched, search_report=self.search_report)
+        return self._last_result
+
+    def refresh(self) -> Optional[TrackerResult]:
+        """With background search: if a search has finished since the last update(), use it now, without a
+        new image. Returns the result for the last image again, as update() would have given it had the
+        search finished in time; None if no search finished. For a viewer that is paused
+        (cwi-dis/cwipc#430): otherwise the search shown stays one image behind until the next update().
+
+        A new location is read in the last image. If the search was of an earlier image (it was still
+        running at the last update()) and a search is still needed, one is started on the last image, so
+        a later refresh() shows the search of the image shown."""
+        last = self._last_result
+        if last is None or self._last_image is None or self._future is None or not self._future.done():
+            return None
+        of_last_image = self._search_of_last_image
+        searched = self._collect_search()
+        if searched:
+            reading, evidence = self._observe(self._last_image)
+        else:
+            reading, evidence = last.reading, last.evidence
+        if not of_last_image and self._search_needed() and self._future is None:
+            self._start_search(self._last_image)
+        self._last_result = TrackerResult(state=self.state, location_confidence=self.location_confidence, reading=reading,
+                             location=self.location, evidence=evidence, searched=searched, search_report=self.search_report)
+        return self._last_result
 
     # --- observing at the current location ---
 
@@ -300,6 +330,7 @@ class GrayCounterTracker:
         # Copy: the caller may reuse the image buffer, and the location may change meanwhile
         around = StripLocation(positions=self.location.positions.copy()) if self.location is not None else None
         self._future = self._executor.submit(self._search, image.copy(), around, nearby)
+        self._search_of_last_image = True
         self._future_nearby = nearby
 
     def _collect_search(self) -> bool:

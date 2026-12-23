@@ -1252,6 +1252,18 @@ class TestGrayCounter(unittest.TestCase):
         view = cwipc.sync.make_strip_view(image, result)
         self.assertEqual(len(view.candidates), len(result.search_report.candidates))
         self.assertEqual(view.status_lines[1], f"last search: {len(result.search_report.spots)} spots")
+        # Background search: the first update() has no report yet, refresh() gives that image's search
+        with cwipc.sync.GrayCounterTracker() as tracker:
+            result = tracker.update(image)
+            self.assertEqual(result.state, cwipc.sync.TrackerState.SEARCHING)
+            self.assertIsNone(result.search_report)
+            tracker._future.result()
+            result = tracker.refresh()
+            self.assertEqual(result.state, cwipc.sync.TrackerState.CHECKING)
+            self.assertTrue(result.searched)
+            np.testing.assert_array_equal(np.sort(result.location.positions, axis=0), np.sort(location.positions, axis=0))
+            self.assertEqual(len(result.search_report.candidates), len(report.candidates))
+            self.assertIsNone(tracker.refresh())
 
     def test_tracker_without_strip(self):
         """Images without a strip: the tracker keeps searching, and gives no reading"""
