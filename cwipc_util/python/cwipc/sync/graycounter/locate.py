@@ -338,8 +338,15 @@ def _fit_strip(gray : npt.NDArray[np.float32], centers : npt.NDArray[np.float64]
     return None, "trace " + "/".join(lengths)
 
 def _trace(gray : npt.NDArray[np.float32], start : npt.NDArray[np.float64], step : npt.NDArray[np.float64], threshold : float, trace_radius : float) -> Optional[List[npt.NDArray[np.float64]]]:
-    """Follow a row of spots from start, in both directions, until it ends. None if it gets too long."""
-    radius = max(1, int(round(trace_radius * float(np.linalg.norm(step)))))
+    """Follow a row of spots from start, in both directions, until it ends. None if it gets too long.
+
+    Each next position is the local peak near one step beyond the previous one. It also ends where that
+    peak is less than half a step further along than the previous position: on a wide blob (LEDs fused
+    into a bar, or one LED that is wider than the step) the peak pulls the position back to the same
+    place, and the trace would otherwise add that place again and again until it seems too long
+    (cwi-dis/cwipc#426, small RealSense strips)."""
+    step_length = float(np.linalg.norm(step))
+    radius = max(1, int(round(trace_radius * step_length)))
     x, y, _ = _local_peak(gray, start[0], start[1], radius)
     trace = [np.array([x, y])]
     for sign in (1, -1):
@@ -348,6 +355,9 @@ def _trace(gray : npt.NDArray[np.float32], start : npt.NDArray[np.float64], step
             predicted = trace[-1] + current_step
             x, y, peak = _local_peak(gray, predicted[0], predicted[1], radius)
             if peak < threshold:
+                break
+            advance = float(np.dot(np.array([x, y]) - trace[-1], current_step)) / max(float(np.linalg.norm(current_step)), 1e-6)
+            if advance < 0.5 * step_length:
                 break
             trace.append(np.array([x, y]))
             if len(trace) > GRAYCOUNTER_LED_COUNT:
