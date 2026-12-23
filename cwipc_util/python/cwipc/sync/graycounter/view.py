@@ -9,7 +9,11 @@ Terms used here:
   the left, enlarged with nearest-neighbour scaling so it shows the camera's own pixels.
 - ideal strip: what was read, as a clean row of 18 squares at the same scale as the loupe: LED k is at
   the same x in both.
+- search report: what the last locate() found on the way: spots, chains, strips (a SearchReport).
+- candidate: one chain or strip from a search report, with why it was rejected (a Candidate). Shown only
+  while there is no confirmed location.
 """
+from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import List, Optional, Sequence, Tuple
@@ -17,9 +21,10 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 from .strip import GRAYCOUNTER_LED_COUNT, BGRImage, Reading
-from .tracker import TrackerResult
+from .tracker import TrackerResult, TrackerState
+from .locate import Candidate
 
-__all__ = ["LedKind", "LedView", "StripView", "make_strip_view", "LOUPE_PIXELS_PER_LED"]
+__all__ = ["LedKind", "LedView", "StripView", "make_strip_view", "strip_box", "LOUPE_PIXELS_PER_LED"]
 
 LOUPE_PIXELS_PER_LED = 24
 """Width of one LED in the loupe and the ideal strip (pixels)."""
@@ -70,10 +75,21 @@ class StripView:
     """The strip from the image, horizontal, LOUPE_PIXELS_PER_LED per LED, 3 LEDs high. None without a location."""
     ideal : Optional[BGRImage] = None
     """What was read, as wide as the loupe, 1 LED high. None without a location."""
+    spots : Optional[npt.NDArray[np.float64]] = None
+    """Shape (N, 2): the spots of the last search. None when the location is confirmed (state found) or
+    before the first search has finished."""
+    candidates : List[Candidate] = field(default_factory=list)
+    """The chains and strips of the last search, with why each was rejected. Empty when the location is
+    confirmed."""
 
 def make_strip_view(image : BGRImage, result : TrackerResult, extra_lines : Sequence[str] = ()) -> StripView:
     """The strip view for one image and the tracker's result for it."""
     view = StripView(result=result, status_lines=[_status(result), *extra_lines])
+    report = result.search_report
+    if report is not None and result.state != TrackerState.FOUND:
+        view.spots = report.spots
+        view.candidates = report.candidates
+        view.status_lines.extend(_search_summary(report.spots, report.candidates))
     location = result.location
     if location is None:
         return view
@@ -81,8 +97,7 @@ def make_strip_view(image : BGRImage, result : TrackerResult, extra_lines : Sequ
     spacing = max(location.spacing, 1e-6)
     direction = (positions[-1] - positions[0]) / (spacing * (GRAYCOUNTER_LED_COUNT - 1))
     normal = np.array([-direction[1], direction[0]])
-    first, last = positions[0] - direction * spacing, positions[-1] + direction * spacing
-    view.box = np.array([first - normal * spacing, last - normal * spacing, last + normal * spacing, first + normal * spacing])
+    view.box = strip_box(positions)
     kinds = _led_kinds(result.reading)
     view.leds = [LedView(position=(float(x), float(y)), kind=kind, color=LED_KIND_COLORS[kind]) for (x, y), kind in zip(positions, kinds)]
     s = LOUPE_PIXELS_PER_LED
@@ -98,6 +113,15 @@ def make_strip_view(image : BGRImage, result : TrackerResult, extra_lines : Sequ
         cv2.rectangle(ideal, (i * s + margin, margin), ((i + 1) * s - 1 - margin, s - 1 - margin), led.color, thickness=-1)
     view.ideal = ideal
     return view
+
+def strip_box(positions : npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    """Shape (4, 2): a rectangle along a row of LED positions, one LED spacing beyond the ends and to
+    either side."""
+    spacing = max(float(np.linalg.norm(positions[-1] - positions[0])) / max(len(positions) - 1, 1), 1e-6)
+    direction = (positions[-1] - positions[0]) / (spacing * max(len(positions) - 1, 1))
+    normal = np.array([-direction[1], direction[0]])
+    first, last = positions[0] - direction * spacing, positions[-1] + direction * spacing
+    return np.array([first - normal * spacing, last - normal * spacing, last + normal * spacing, first + normal * spacing])
 
 def _led_kinds(reading : Optional[Reading]) -> List[LedKind]:
     """What was read per LED: the ends always as ends, the data LEDs from the reading's bits."""
@@ -128,3 +152,26 @@ def _status(result : TrackerResult) -> str:
         else:
             text += f": {reading.value_min}..{reading.value_max}"
     return text
+
+def _search_summary(spots : npt.NDArray[np.float64], candidates : List[Candidate]) -> List[str]:
+    """How many spots, then a line each for the chains and the strips: how many were rejected for what."""
+    lines = [f"last search: {len(spots)} spots"]
+    for kind in ("chain", "strip"):
+        reasons = Counter(_reason_group(c) for c in candidates if c.kind == kind and c.reason != "best")
+        if reasons:
+            lines.append(f"{kind}s: " + ", ".join(f"{count} {reason}" for reason, count in reasons.most_common()))
+        elif kind == "chain" and not any(c.kind == "strip" for c in candidates):
+            lines.append("no chains")
+    return lines
+
+def _reason_group(candidate : Candidate) -> str:
+    """The reason without its numbers, for counting: "trace 7/19+" becomes "trace too long"."""
+    reason = candidate.reason
+    if reason.startswith("trace "):
+        lengths = reason[len("trace "):].split("/")
+        reason = "trace too long" if any(length.endswith("+") for length in lengths) else "trace too short"
+    elif reason.startswith("score "):
+        reason = "low score"
+    elif reason.startswith("bent "):
+        reason = "bent"
+    return reason

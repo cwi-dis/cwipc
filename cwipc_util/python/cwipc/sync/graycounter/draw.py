@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 from .strip import BGRImage
 from .tracker import TrackerState, TrackerResult
-from .view import StripView, make_strip_view
+from .view import StripView, make_strip_view, strip_box as _box
 
 __all__ = ["draw_tracker_result", "compose_strip_view"]
 
@@ -17,14 +17,35 @@ _STATE_COLORS = {
 }
 """BGR colour per tracker state: grey, yellow, green, red."""
 
-def compose_strip_view(image : BGRImage, view : StripView) -> BGRImage:
+_CHAIN_COLOR = (160, 160, 160)
+_STRIP_COLOR = (0, 140, 255)
+_SPOT_COLOR = (255, 255, 0)
+
+def compose_strip_view(image : BGRImage, view : StripView, *, show_spots : bool = False) -> BGRImage:
     """A copy of the image with the strip view drawn on it: the box around the strip (in the colour of the
     tracker state; nothing on the LEDs themselves, so they stay visible), and at the top left the status
-    lines, then the loupe with the ideal strip directly below it."""
+    lines, then the loupe with the ideal strip directly below it.
+
+    Without a confirmed location also the candidates of the last search: chains as thin grey lines, strips
+    as thin orange boxes with why they were rejected; with show_spots the spots as cyan dots (in a lit
+    scene there can be hundreds)."""
     out = image.copy()
     height, width = out.shape[:2]
     thickness = max(1, int(round(width / 800)))
     color = _STATE_COLORS[view.result.state]
+    if show_spots and view.spots is not None:
+        for x, y in view.spots:
+            cv2.circle(out, (int(round(x)), int(round(y))), thickness, _SPOT_COLOR, -1)
+    for candidate in view.candidates:
+        points = np.round(candidate.positions).astype(np.int32)
+        if candidate.kind == "chain":
+            cv2.polylines(out, [points], isClosed=False, color=_CHAIN_COLOR, thickness=1, lineType=cv2.LINE_AA)
+            continue
+        cv2.polylines(out, [np.round(_box(candidate.positions)).astype(np.int32)], isClosed=True, color=_STRIP_COLOR, thickness=1, lineType=cv2.LINE_AA)
+        label_at = (int(points[:, 0].max()) + 4, int(points[:, 1].min()) + 4)
+        small = width / 2400
+        cv2.putText(out, candidate.reason, label_at, cv2.FONT_HERSHEY_SIMPLEX, small, (0, 0, 0), 3 * thickness, cv2.LINE_AA)
+        cv2.putText(out, candidate.reason, label_at, cv2.FONT_HERSHEY_SIMPLEX, small, _STRIP_COLOR, thickness, cv2.LINE_AA)
     if view.box is not None:
         cv2.polylines(out, [np.round(view.box).astype(np.int32)], isClosed=True, color=color, thickness=thickness, lineType=cv2.LINE_AA)
     scale = width / 1200

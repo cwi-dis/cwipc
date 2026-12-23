@@ -7,7 +7,7 @@ import numpy as np
 import cv2
 from .strip import GRAYCOUNTER_LED_COUNT, GRAYCOUNTER_BIT_COUNT, BGRImage, StripLocation, ReadingProblem, Reading
 from .parameters import GrayCounterParameters
-from .locate import locate, _local_peak, _bend
+from .locate import locate, _local_peak, _bend, SearchReport
 from .read import read
 
 __all__ = ["GrayCounterTracker", "TrackerState", "TrackerResult", "Evidence"]
@@ -59,6 +59,10 @@ class TrackerResult:
     """What this image said about the location."""
     searched : bool = False
     """True if a search gave a new location in this call (its result was applied)."""
+    search_report : Optional[SearchReport] = None
+    """What the last finished search found on the way (cwi-dis/cwipc#430), for showing why the strip isn't
+    found. From an earlier image than this one when the search runs in the background. None before the
+    first search has finished."""
 
 class GrayCounterTracker:
     """Reads the GrayCounter in the images of one camera, continuously: call update() for every image.
@@ -117,6 +121,8 @@ class GrayCounterTracker:
         self._nearby_tried = 0
         self._checking_frames = 0
         self._future = None
+        self.search_report : Optional[SearchReport] = None
+        """What the last finished search found on the way (see TrackerResult.search_report)."""
 
     def close(self) -> None:
         """Stop the background thread (if any). A running search is finished first."""
@@ -147,11 +153,11 @@ class GrayCounterTracker:
                     self._start_search(image)
             else:
                 nearby = self._next_search_is_nearby()
-                if self._apply_search(self._search(image, self.location, nearby), nearby):
+                if self._apply_search(*self._search(image, self.location, nearby), nearby):
                     searched = True
                     reading, evidence = self._observe(image)
         return TrackerResult(state=self.state, location_confidence=self.location_confidence, reading=reading,
-                             location=self.location, evidence=evidence, searched=searched)
+                             location=self.location, evidence=evidence, searched=searched, search_report=self.search_report)
 
     # --- observing at the current location ---
 
@@ -265,11 +271,12 @@ class GrayCounterTracker:
     def _next_search_is_nearby(self) -> bool:
         return self.state == TrackerState.LOST and self._nearby_tried < self.parameters.nearby_searches
 
-    def _search(self, image : BGRImage, around : Optional[StripLocation], nearby : bool) -> Optional[StripLocation]:
-        """locate() on the whole image, or (nearby) on a crop around a location. Stateless: runs in the
-        background thread."""
+    def _search(self, image : BGRImage, around : Optional[StripLocation], nearby : bool) -> Tuple[Optional[StripLocation], SearchReport]:
+        """locate() on the whole image, or (nearby) on a crop around a location, and what it found on the
+        way. Stateless: runs in the background thread."""
+        report = SearchReport()
         if not nearby or around is None:
-            return locate(image, self.parameters)
+            return locate(image, self.parameters, report=report), report
         height, width = image.shape[:2]
         length = around.spacing * (GRAYCOUNTER_LED_COUNT - 1)
         margin = self.parameters.nearby_margin * length
@@ -278,11 +285,13 @@ class GrayCounterTracker:
         y0 = int(max(0, around.positions[:, 1].min() - margin))
         y1 = int(min(height, around.positions[:, 1].max() + margin + 1))
         if x1 <= x0 or y1 <= y0:
-            return None
-        found = locate(image[y0:y1, x0:x1], self.parameters)
+            return None, report
+        found = locate(image[y0:y1, x0:x1], self.parameters, report=report)
+        offset = np.array([x0, y0], dtype=np.float64)
+        report = report.shifted(offset)
         if found is None:
-            return None
-        return StripLocation(positions=found.positions + np.array([x0, y0], dtype=np.float64))
+            return None, report
+        return StripLocation(positions=found.positions + offset), report
 
     def _start_search(self, image : BGRImage) -> None:
         if self._executor is None:
@@ -298,10 +307,11 @@ class GrayCounterTracker:
         if self._future is None or not self._future.done():
             return False
         future, self._future = self._future, None
-        return self._apply_search(future.result(), self._future_nearby)
+        return self._apply_search(*future.result(), self._future_nearby)
 
-    def _apply_search(self, found : Optional[StripLocation], nearby : bool) -> bool:
+    def _apply_search(self, found : Optional[StripLocation], report : SearchReport, nearby : bool) -> bool:
         """Use the result of a search. True if it gave a new location."""
+        self.search_report = report
         if not self._search_needed():
             return False        # the old location recovered meanwhile
         if nearby:

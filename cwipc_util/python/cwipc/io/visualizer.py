@@ -37,6 +37,7 @@ w             Write PLY file
 t             Timelapse: like w but after a 5 second delay
 p             Timelapse pause: pause after 5 seconds
 z             Next tile quality selection (if available)
+g             Toggle GrayCounter search spots (only with --graycounter)
 c             Reload cameraconfig
 e             Edit cameraconfig
 ?,h           Help
@@ -72,7 +73,8 @@ q,ESC         Quit
             self.args.rgb = True
         # With graycounter: a GrayCounterTracker per camera serial, and the RGB images drawn with what it sees
         self.graycounter_trackers : Dict[str, Any] = {}
-        self.graycounter_images : Dict[str, Any] = {}
+        self.graycounter_views : Dict[str, Any] = {}     # per camera serial: the image and its StripView
+        self.graycounter_spots = False
         self.graycounter_timestamp : Optional[int] = None
         # With graycounter_device: the GrayCounter asked once a second, and a TimestampOffsetMeter per camera serial
         self.graycounter_device : Optional[Any] = None
@@ -362,6 +364,8 @@ q,ESC         Quit
             else:
                 self.display_filter = None
             self.recompute_display_pc = True
+        elif cmd == 'g':
+            self.graycounter_spots = not self.graycounter_spots
         elif cmd == 'z':
             if self.source and hasattr(self.source, "select_next_tile_quality"):
                 selection = self.source.select_next_tile_quality()
@@ -418,7 +422,7 @@ q,ESC         Quit
     def _draw_graycounter(self, pc : cwipc_pointcloud_wrapper, images : Dict[str, Any]) -> Dict[str, Any]:
         """Feed each camera's image to its GrayCounterTracker (once per point cloud: draw_rgb() is called
         again while paused) and return the images with the strip drawn on them."""
-        from ..sync import GrayCounterTracker, TimestampOffsetMeter, draw_tracker_result
+        from ..sync import GrayCounterTracker, TimestampOffsetMeter, make_strip_view, compose_strip_view
         if pc.timestamp() != self.graycounter_timestamp:
             self.graycounter_timestamp = pc.timestamp()
             color_timestamps = self._color_timestamps(pc)
@@ -442,8 +446,16 @@ q,ESC         Quit
                         lines.append(f"offset: waiting ({len(self.graycounter_device.readings)} device readings)")
                     if meter.suspect and meter.last_implausible is not None:
                         lines.append(f"location suspect: value doesn't match the device ({meter.last_implausible:.1f} s)")
-                self.graycounter_images[serial] = draw_tracker_result(image, result, lines)
-        return {serial : self.graycounter_images.get(serial, image) for serial, image in images.items()}
+                self.graycounter_views[serial] = (image, make_strip_view(image, result, lines))
+        # Composed every time, so the g key also works while paused
+        composed = {}
+        for serial, image in images.items():
+            if serial in self.graycounter_views:
+                view_image, view = self.graycounter_views[serial]
+                composed[serial] = compose_strip_view(view_image, view, show_spots=self.graycounter_spots)
+            else:
+                composed[serial] = image
+        return composed
 
     def _color_timestamps(self, pc : cwipc_pointcloud_wrapper) -> Dict[str, int]:
         """Per camera serial, the colour timestamp from the "timestamps" metadata (if requested)."""

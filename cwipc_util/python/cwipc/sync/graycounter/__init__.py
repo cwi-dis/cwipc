@@ -20,6 +20,8 @@ Terms used here:
   TrackerState: searching, checking, found, lost).
 - check: what each image says about the location (an Evidence), which moves the location confidence.
 - nearby search: locate() on a crop around a lost location, before searching the whole image.
+- search report: what one locate() found on the way (spots, chains, strips), with why each candidate
+  was rejected (a SearchReport of Candidates), for showing why the strip isn't found.
 - strip view: what the tracker saw in one image, as data for a GUI (a StripView, see view.py); a
   compositor draws it (compose_strip_view() for cwipc view).
 - device: the GrayCounter itself, asked over the network when it showed what (a GrayCounterDevice).
@@ -43,7 +45,7 @@ __all__ = [
     "GRAYCOUNTER_LED_COUNT", "GRAYCOUNTER_BIT_COUNT",
     "GrayCounterParameters", "StripLocation", "Reading", "ReadingProblem",
     "GrayCounterTracker", "TrackerState", "TrackerResult", "Evidence", "draw_tracker_result", "compose_strip_view",
-    "StripView", "LedView", "LedKind", "make_strip_view", "LOUPE_PIXELS_PER_LED",
+    "StripView", "LedView", "LedKind", "make_strip_view", "strip_box", "LOUPE_PIXELS_PER_LED",
     "GrayCounterDevice", "GrayCounterDeviceError", "DeviceReading", "TimestampOffsetMeter", "OffsetBounds", "OffsetStatistics", "OFFSET_KINDS",
-    "locate", "read", "gray_to_binary",
+    "locate", "SearchReport", "Candidate", "read", "gray_to_binary",
 ]

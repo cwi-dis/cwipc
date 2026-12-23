@@ -1228,6 +1228,31 @@ class TestGrayCounter(unittest.TestCase):
         self.assertEqual(view.leds, [])
         self.assertEqual(cwipc.sync.compose_strip_view(image, view).shape, image.shape)
 
+    def test_search_report(self):
+        """locate() with a search report (#430): the same location, the report's best strip is that
+        location, and the tracker passes the report on, also in the strip view while not found"""
+        import numpy as np
+        import cwipc.sync
+        serial = sorted(self.cameras)[0]
+        values, _, _ = self.cameras[serial]
+        image = self._image(serial, min(values))
+        report = cwipc.sync.SearchReport()
+        location = cwipc.sync.locate(image, report=report)
+        np.testing.assert_array_equal(location.positions, cwipc.sync.locate(image).positions)
+        best = [c for c in report.candidates if c.reason == "best"]
+        self.assertEqual(len(best), 1)
+        self.assertEqual(best[0].kind, "strip")
+        # locate() may reverse the strip afterwards for its orientation
+        self.assertIn(True, [np.array_equal(best[0].positions, p) for p in (location.positions, location.positions[::-1])])
+        self.assertGreater(len(report.spots), 0)
+        with cwipc.sync.GrayCounterTracker(background_search=False) as tracker:
+            result = tracker.update(image)
+        self.assertEqual(result.state, cwipc.sync.TrackerState.CHECKING)
+        self.assertIs(result.search_report, tracker.search_report)
+        view = cwipc.sync.make_strip_view(image, result)
+        self.assertEqual(len(view.candidates), len(result.search_report.candidates))
+        self.assertEqual(view.status_lines[1], f"last search: {len(result.search_report.spots)} spots")
+
     def test_tracker_without_strip(self):
         """Images without a strip: the tracker keeps searching, and gives no reading"""
         import numpy as np

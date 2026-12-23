@@ -1,6 +1,6 @@
 """Finding the strip in an image: locate()."""
 from typing import Optional, List, Tuple, Dict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import numpy as np
 import numpy.typing as npt
 import cv2
@@ -9,7 +9,39 @@ import scipy.spatial
 from .strip import GRAYCOUNTER_LED_COUNT, BGRImage, StripLocation
 from .parameters import GrayCounterParameters
 
-__all__ = ["locate"]
+__all__ = ["locate", "SearchReport", "Candidate"]
+
+@dataclass
+class Candidate:
+    """Something locate() considered on the way to the strip (cwi-dis/cwipc#430)."""
+    kind : str
+    """"chain": a chain of spots that _fit_strip() couldn't follow to exactly 18 LEDs; "strip": a traced
+    strip of 18 LEDs."""
+    positions : npt.NDArray[np.float64]
+    """Shape (N, 2): the spots of the chain, or the 18 LED positions of the strip."""
+    reason : str
+    """Why it was rejected, or "best" for the strip locate() returned."""
+    score : Optional[float] = None
+    """The profile score, for a strip that got that far."""
+
+@dataclass
+class SearchReport:
+    """What one locate() run produced on the way (cwi-dis/cwipc#430), for showing why the strip isn't found."""
+    spots : npt.NDArray[np.float64] = field(default_factory=lambda: np.zeros((0, 2)))
+    """Shape (N, 2): the small bright spots, over all kernel sizes (a spot can be there more than once)."""
+    candidates : List[Candidate] = field(default_factory=list)
+    """The chains and strips, each once (the same chain is found with several kernel sizes and seed sets)."""
+
+    def shifted(self, offset : npt.NDArray[np.float64]) -> "SearchReport":
+        """The same report with all positions moved by offset (for a search in a crop of the image)."""
+        return SearchReport(spots=self.spots + offset,
+                            candidates=[Candidate(c.kind, c.positions + offset, c.reason, c.score) for c in self.candidates])
+
+    def _add(self, candidate : Candidate, seen : set) -> None:
+        key = (candidate.kind, tuple(np.round(candidate.positions[[0, -1]]).astype(int).flatten()), len(candidate.positions))
+        if key not in seen:
+            seen.add(key)
+            self.candidates.append(candidate)
 
 @dataclass
 class _Blobs:
@@ -81,7 +113,8 @@ def locate(
         image : BGRImage, 
         parameters : Optional[GrayCounterParameters] = None,
         *, 
-        verbose : bool = False
+        verbose : bool = False,
+        report : Optional[SearchReport] = None
     ) -> Optional[StripLocation]:
     """Find the GrayCounter strip in an image.
 
@@ -104,14 +137,19 @@ def locate(
       end LEDs are saturated: GrayCounterTracker decides the orientation from the readings.
 
     The names are fields of GrayCounterParameters. Returns None if nothing that looks like a strip was found.
+    With report, what was found on the way (spots, chains, strips and why each was rejected) is added to it.
     """
     p = parameters or GrayCounterParameters()
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
     best_score = -1.0
     best : Optional[npt.NDArray[np.float64]] = None
+    seen : set = set()
+    strips : List[Candidate] = []
     for kernel_size in p.kernel_sizes:
         blobs = _find_blobs(image, kernel_size=kernel_size, threshold=p.blob_threshold, peak_window=p.peak_window,
                              point_radius=p.point_radius, point_ratio=p.point_ratio)
+        if report is not None:
+            report.spots = np.vstack([report.spots, blobs.centers])
         green = blobs.colors[:, 1] - np.maximum(blobs.colors[:, 0], blobs.colors[:, 2]) > p.green_margin
         seed_sets = [("green", green)]
         if p.any_spot_chains:
@@ -121,21 +159,37 @@ def locate(
             if verbose:
                 print(f"graycounter.locate: kernel {kernel_size}, {seed_name} seeds: {len(blobs.centers)} spots, {seeds.sum()} seeds, {len(chains)} chains, longest {[len(c) for c in chains[:p.max_candidates]]}")
             for chain in chains[:p.max_candidates]:
-                candidate = _fit_strip(gray, blobs.centers, chain, p)
+                candidate, why = _fit_strip(gray, blobs.centers, chain, p)
                 if candidate is None:
+                    if report is not None:
+                        report._add(Candidate("chain", np.array([blobs.centers[chain[k]] for k in sorted(chain)]), why), seen)
                     continue
                 if np.linalg.norm(candidate[-1] - candidate[0]) < p.min_spacing * (GRAYCOUNTER_LED_COUNT - 1):
+                    if report is not None:
+                        report._add(Candidate("strip", candidate, "doubles back"), seen)
                     continue    # too short to be a strip (the trace doubled back on itself)
                 if _bend(candidate) > p.max_bend:
                     if verbose:
                         print(f"graycounter.locate: strip from {np.round(candidate[0], 1)} to {np.round(candidate[-1], 1)} not straight: {_bend(candidate):.2f}")
+                    if report is not None:
+                        report._add(Candidate("strip", candidate, f"bent {_bend(candidate):.2f}"), seen)
                     continue
                 score = float(_profile_scores(gray, candidate[0:1], candidate[-1:])[0])
+                if report is not None:
+                    strips.append(Candidate("strip", candidate, "", score))
                 if verbose:
                     print(f"graycounter.locate: chain of {len(chain)} spots: strip from {np.round(candidate[0], 1)} to {np.round(candidate[-1], 1)}, score {score:.2f}")
                 if score > best_score:
                     best_score = score
                     best = candidate
+    if report is not None:
+        strips.sort(key=lambda strip: strip.positions is not best)     # the best one first, so a duplicate of it doesn't hide it
+        for strip in strips:
+            if strip.positions is best:
+                strip.reason = "best" if best_score >= p.min_score else f"score {best_score:.2f}"
+            else:
+                strip.reason = f"score {strip.score:.2f}" if strip.score is not None and strip.score < p.min_score else "worse score"
+            report._add(strip, seen)
     if best is None or best_score < p.min_score:
         return None
     positions = best
@@ -243,7 +297,7 @@ def _local_peak(gray : npt.NDArray[np.float32], x : float, y : float, radius : i
         return float(cx), float(cy), peak
     return float((xs * neighbourhood).sum() / total), float((ys * neighbourhood).sum() / total), peak
 
-def _fit_strip(gray : npt.NDArray[np.float32], centers : npt.NDArray[np.float64], chain : Dict[int, int], p : GrayCounterParameters) -> Optional[npt.NDArray[np.float64]]:
+def _fit_strip(gray : npt.NDArray[np.float32], centers : npt.NDArray[np.float64], chain : Dict[int, int], p : GrayCounterParameters) -> Tuple[Optional[npt.NDArray[np.float64]], str]:
     """Given a chain, follow the strip in the image in both directions until it ends.
 
     The chain only gives a starting point, a direction and an estimate of the LED spacing: its steps
@@ -252,7 +306,8 @@ def _fit_strip(gray : npt.NDArray[np.float32], centers : npt.NDArray[np.float64]
     spacing changes along the strip. Instead each next LED is searched near one step beyond the
     previous one. Every LED (also an off one) is brighter than the surroundings of the strip, so the
     trace stops at the first position that is about as dark as the surroundings. Returns None unless
-    that gives 18 LEDs.
+    that gives 18 LEDs, with why not: "low contrast", or the trace length per divisor tried, for example
+    "trace 7/19+" (19+: the trace ran on past 18).
     """
     indices = sorted(chain)
     points = np.array([centers[chain[k]] for k in indices])
@@ -266,16 +321,21 @@ def _fit_strip(gray : npt.NDArray[np.float32], centers : npt.NDArray[np.float64]
     dark = float(np.median(surroundings))
     led_level = float(np.median([_peak_at(gray, x, y, 1) for x, y in points]))
     if led_level - dark < p.trace_min_contrast:
-        return None
+        return None, "low contrast"
     threshold = dark + max(p.trace_min_contrast, p.trace_threshold_fraction * (led_level - dark))
+    lengths = []
     for divisor in (1, 2, 3):
         spacing = chain_step / divisor
         if spacing < 2:
             break
         trace = _trace(gray, start, direction * spacing, threshold, p.trace_radius)
-        if trace is not None and len(trace) == GRAYCOUNTER_LED_COUNT:
-            return np.array(trace)
-    return None
+        if trace is None:
+            lengths.append(f"{GRAYCOUNTER_LED_COUNT + 1}+")
+        elif len(trace) == GRAYCOUNTER_LED_COUNT:
+            return np.array(trace), ""
+        else:
+            lengths.append(str(len(trace)))
+    return None, "trace " + "/".join(lengths)
 
 def _trace(gray : npt.NDArray[np.float32], start : npt.NDArray[np.float64], step : npt.NDArray[np.float64], threshold : float, trace_radius : float) -> Optional[List[npt.NDArray[np.float64]]]:
     """Follow a row of spots from start, in both directions, until it ends. None if it gets too long."""
