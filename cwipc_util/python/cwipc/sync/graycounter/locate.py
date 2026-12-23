@@ -141,6 +141,7 @@ def locate(
     """
     p = parameters or GrayCounterParameters()
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    brightest = image.max(axis=2).astype(np.float32)    # the brightest colour channel, for end_led_fraction
     best_score = -1.0
     best : Optional[npt.NDArray[np.float64]] = None
     seen : set = set()
@@ -159,7 +160,7 @@ def locate(
             if verbose:
                 print(f"graycounter.locate: kernel {kernel_size}, {seed_name} seeds: {len(blobs.centers)} spots, {seeds.sum()} seeds, {len(chains)} chains, longest {[len(c) for c in chains[:p.max_candidates]]}")
             for chain in chains[:p.max_candidates]:
-                candidate, why = _fit_strip(gray, blobs.centers, chain, p)
+                candidate, why = _fit_strip(gray, brightest, blobs.centers, chain, p)
                 if candidate is None:
                     if report is not None:
                         report._add(Candidate("chain", np.array([blobs.centers[chain[k]] for k in sorted(chain)]), why), seen)
@@ -297,7 +298,7 @@ def _local_peak(gray : npt.NDArray[np.float32], x : float, y : float, radius : i
         return float(cx), float(cy), peak
     return float((xs * neighbourhood).sum() / total), float((ys * neighbourhood).sum() / total), peak
 
-def _fit_strip(gray : npt.NDArray[np.float32], centers : npt.NDArray[np.float64], chain : Dict[int, int], p : GrayCounterParameters) -> Tuple[Optional[npt.NDArray[np.float64]], str]:
+def _fit_strip(gray : npt.NDArray[np.float32], brightest : npt.NDArray[np.float32], centers : npt.NDArray[np.float64], chain : Dict[int, int], p : GrayCounterParameters) -> Tuple[Optional[npt.NDArray[np.float64]], str]:
     """Given a chain, follow the strip in the image in both directions until it ends.
 
     The chain only gives a starting point, a direction and an estimate of the LED spacing: its steps
@@ -307,7 +308,12 @@ def _fit_strip(gray : npt.NDArray[np.float32], centers : npt.NDArray[np.float64]
     previous one. Every LED (also an off one) is brighter than the surroundings of the strip, so the
     trace stops at the first position that is about as dark as the surroundings. Returns None unless
     that gives 18 LEDs, with why not: "low contrast", or the trace length per divisor tried, for example
-    "trace 7/19+" (19+: the trace ran on past 18).
+    "trace 7/25+" (25+: the trace ran on past 18 + trace_overrun; "18 irregular": 18 positions, but not
+    evenly spaced, see max_step_deviation).
+
+    A trace may run past the end LEDs (onto a glowing lath): positions at its ends that are much less
+    bright than the lit LEDs of the chain are trimmed off first (end_led_fraction, on the brightest colour
+    channel in brightest). An unlit LED can only be between lit ones, never at an end.
     """
     indices = sorted(chain)
     points = np.array([centers[chain[k]] for k in indices])
@@ -323,22 +329,34 @@ def _fit_strip(gray : npt.NDArray[np.float32], centers : npt.NDArray[np.float64]
     if led_level - dark < p.trace_min_contrast:
         return None, "low contrast"
     threshold = dark + max(p.trace_min_contrast, p.trace_threshold_fraction * (led_level - dark))
+    end_level = p.end_led_fraction * float(np.median([_peak_at(brightest, x, y, 1) for x, y in points]))
+    max_length = GRAYCOUNTER_LED_COUNT + p.trace_overrun
     lengths = []
     for divisor in (1, 2, 3):
         spacing = chain_step / divisor
         if spacing < 2:
             break
-        trace = _trace(gray, start, direction * spacing, threshold, p.trace_radius)
+        trace = _trace(gray, start, direction * spacing, threshold, p.trace_radius, max_length)
+        if trace is not None:
+            while trace and _peak_at(brightest, *trace[0], 1) < end_level:
+                trace = trace[1:]
+            while trace and _peak_at(brightest, *trace[-1], 1) < end_level:
+                trace = trace[:-1]
         if trace is None:
-            lengths.append(f"{GRAYCOUNTER_LED_COUNT + 1}+")
+            lengths.append(f"{max_length + 1}+")
         elif len(trace) == GRAYCOUNTER_LED_COUNT:
-            return np.array(trace), ""
+            steps = np.linalg.norm(np.diff(np.array(trace), axis=0), axis=1)
+            median_step = float(np.median(steps))
+            if np.all(np.abs(steps - median_step) <= p.max_step_deviation * median_step):
+                return np.array(trace), ""
+            lengths.append("18 irregular")
         else:
             lengths.append(str(len(trace)))
     return None, "trace " + "/".join(lengths)
 
-def _trace(gray : npt.NDArray[np.float32], start : npt.NDArray[np.float64], step : npt.NDArray[np.float64], threshold : float, trace_radius : float) -> Optional[List[npt.NDArray[np.float64]]]:
-    """Follow a row of spots from start, in both directions, until it ends. None if it gets too long.
+def _trace(gray : npt.NDArray[np.float32], start : npt.NDArray[np.float64], step : npt.NDArray[np.float64], threshold : float, trace_radius : float, max_length : int = GRAYCOUNTER_LED_COUNT) -> Optional[List[npt.NDArray[np.float64]]]:
+    """Follow a row of spots from start, in both directions, until it ends. None if it gets longer than
+    max_length.
 
     Each next position is the local peak near one step beyond the previous one. It also ends where that
     peak is less than half a step further along than the previous position: on a wide blob (LEDs fused
@@ -360,7 +378,7 @@ def _trace(gray : npt.NDArray[np.float32], start : npt.NDArray[np.float64], step
             if advance < 0.5 * step_length:
                 break
             trace.append(np.array([x, y]))
-            if len(trace) > GRAYCOUNTER_LED_COUNT:
+            if len(trace) > max_length:
                 return None
             # Follow changes in spacing and direction, smoothed over the last few steps
             recent = trace[-4:]

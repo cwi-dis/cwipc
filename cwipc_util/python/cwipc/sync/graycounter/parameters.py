@@ -92,6 +92,22 @@ class GrayCounterParameters:
     trace_radius : float = 0.35
     """Following the strip: each next LED is searched within this fraction of the spacing of where it is
     predicted. Default from #411, not swept."""
+    end_led_fraction : float = 0.5
+    """The end LEDs are always lit, so a trace can't end on an unlit LED: positions at either end of a trace
+    whose brightness is below this fraction of that of the lit LEDs are trimmed off (they are glow beyond
+    the ends, e.g. the lath lit by the LEDs). Brightness is the brightest colour channel, not grey: grey
+    weights blue at 11%, which made a saturated blue end look weak. cwi-dis/cwipc#426 (2026-12-23): ends
+    at 0.87-1.0 of the lit LEDs (Kinect, RealSense, Tampere fixtures), glow beyond the ends at most 0.32
+    (Kinect, dark room)."""
+    max_step_deviation : float = 0.4
+    """A traced strip is rejected if a step between neighbouring positions differs more than this fraction
+    from the median step: the LEDs are evenly spaced, and perspective changes the spacing only slowly
+    along the strip. cwi-dis/cwipc#426 (2026-12-23): a Kinect trace with two positions on one LED and a
+    jump over an invisible unlit LED still counted 18 (steps 3.6-10.7 px, LEDs 6.6 px apart) and read
+    every value one LED off."""
+    trace_overrun : int = 6
+    """A trace may run this many positions past 18 before it is given up as too long; end_led_fraction then
+    trims it back."""
 
     # --- read(): reading the value at a known location ---
 

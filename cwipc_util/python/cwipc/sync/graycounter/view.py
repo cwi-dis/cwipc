@@ -169,7 +169,12 @@ def _reason_group(candidate : Candidate) -> str:
     reason = candidate.reason
     if reason.startswith("trace "):
         lengths = reason[len("trace "):].split("/")
-        reason = "trace too long" if any(length.endswith("+") for length in lengths) else "trace too short"
+        if any(length.endswith("+") for length in lengths):
+            reason = "trace too long"
+        elif any(length.endswith("irregular") for length in lengths):
+            reason = "trace irregular"
+        else:
+            reason = "trace too short"
     elif reason.startswith("score "):
         reason = "low score"
     elif reason.startswith("bent "):
